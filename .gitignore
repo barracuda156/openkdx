@@ -1,0 +1,31 @@
+# Original Haxial binaries and downloads — NOT redistributed (copyright).
+dist/
+*.lexe
+*.zip
+
+# Extracted runtime sysroots / toolchain (third-party Ubuntu/Debian packages).
+sysroot/
+research/*-dbg.lexe
+
+# Live run dirs, captures, and bulky generated analysis.
+run/
+notes/*.dis
+notes/*.strings
+*.strace
+*.log
+trace.log
+
+# Python / editor cruft.
+__pycache__/
+*.pyc
+.venv/
+
+# Working copies at repo root (canonical versions live in tools/ and research/).
+/funcs.py
+/kat.py
+/stracenet.py
+/trace.py
+/xctl.py
+/run32.sh
+/run32dbg.sh
+/gdb32.sh

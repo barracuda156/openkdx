@@ -1,0 +1,60 @@
+# openkdx
+
+A clean-room, open-source reimplementation of the **Haxial KDX** messaging/BBS
+client and server protocol.
+
+KDX is an obsolete (circa 2001-2005), closed-source, encrypted client/server
+communications system: text chat, voice chat, private messages, news/forums,
+file transfer, and trackers. The original Mac/Windows/Linux apps by Haxial
+Software are abandonware. This project documents the wire protocol and builds
+a free, interoperable client and server.
+
+## Status
+
+Protocol reverse-engineering is in progress. What is established so far:
+
+- **Transport**: TCP, default server port **10700** (alt + file-transfer ports
+  configurable). Client binds TCP 10600 for client-to-client (DCC). A UDP socket
+  is used for tracker/voice.
+- **Record cipher**: **standard Twofish, 256-bit key**, confirmed against the
+  official Twofish known-answer test vector using the original binary as an
+  oracle. Blocks are 16 bytes, loaded little-endian. No custom S-boxes.
+- **Hash**: standard **SHA-1**.
+- **Framing**: each record = a 16-byte header block (encrypted first) carrying a
+  type and length, followed by the body encrypted block-by-block; short final
+  blocks are padded with an ANSI-C LCG (`x = x*0x41C64E6D + 0x3039`).
+- **Message types**: 164 named commands recovered, grouped by range (1xx session,
+  2xx chat, 3xx private message, 4xx files, 5xx accounts, 6xx news, 7xx tracker,
+  8xx process monitor, 9xx remote view, 10xx voice, 11xx folder access). See
+  [docs/commands.md](docs/commands.md).
+- **Handshake**: a short key-exchange (36- and 44-byte messages, SHA-1 key
+  confirmation, message type 117 "SKPK") precedes the Twofish-encrypted session.
+  The exact key-agreement math is the current focus.
+
+Full notes: [docs/protocol.md](docs/protocol.md).
+
+## Layout
+
+| Path | Contents |
+|------|----------|
+| `docs/` | Protocol spec, recovered command table, extracted app documentation |
+| `tools/` | Reverse-engineering helpers (see below) |
+| `research/` | Scripts to run the original i386 binaries on a modern host |
+| `kdxproto/` | The reimplementation (Python reference library) |
+
+### tools/
+
+- `funcs.py` — function-boundary and call-graph queries over an `objdump -d` file.
+- `stracenet.py` — turn an `strace -xx -e trace=%network` log into tagged hex dumps.
+- `trace.py` — a gdb Python tracer that hooks the cipher/hash/socket routines and
+  logs every call with plaintext (`KDX_ADDRS=...`, `KDX_TRACE_LOG=...`).
+- `kat.py` — drives the binary's own Twofish as an oracle (known-answer test).
+- `xctl.py` — headless X11 driver (screenshot/click/type/focus) for the GUI client
+  under Xvfb; the original toolkit needs explicit input focus with no window manager.
+
+## Legal
+
+This is interoperability reverse engineering of an abandoned protocol. The
+original Haxial binaries are **not** redistributed here; download them yourself
+(e.g. from preterhuman.net) for testing. No original code is copied; the
+reimplementation is written from behavioral observation and protocol analysis.
