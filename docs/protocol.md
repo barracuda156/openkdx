@@ -80,3 +80,53 @@ ECB known-answer vector (256-bit all-zero key, all-zero plaintext):
     expected= 57ff739d4dc92c1bd7fc01700cc8216f   (official KAT)  -> EXACT MATCH
 So any vetted Twofish library interoperates; no custom S-boxes. Key is 256-bit.
 Blocks are loaded little-endian (standard). Hash is standard SHA-1.
+
+## Handshake cracked: key confirmation + message obfuscation (2026-11-11)
+
+Static analysis of the server's key routines (0x808584c verify, 0x808751c build,
+0x8085a04 parse) plus the existing live trace now explain the handshake crypto.
+Every claim below is checked against captured ground truth in `tests/test_vectors.py`
+and reproduced by the `kdxproto` reference modules.
+
+### Session key (guest / empty password)
+The 256-bit Twofish key is **not transmitted**.  For a guest it is `SHA1("")`
+expanded to 32 bytes: the five SHA-1 words land at key word positions 0, 2, 4, 6, 7,
+with three other 32-bit words interleaved at positions 1, 3, 5.  The three extra
+words (`caaebe6e ba8e29ba 18a2b5c4` in the capture) are **not** a slice of any
+obvious hash and appear only as the key itself; they are the one open piece of
+the key derivation (almost certainly the exchanged handshake nonces).  Each peer
+sets one Twofish schedule per connection via `twofish_setkey(ctx, key32)`.
+
+### Key confirmation (the 44-byte messages)
+Each side proves it holds the key without sending it:
+
+1. Build a 44-byte buffer interleaving the 8 key words with 3 nonce words:
+   `k0 n0 k1 k2 n1 k3 k4 n2 k5 k6 k7`.  One direction uses the nonce triple at
+   session+0x68, the other the triple at session+0x74.
+2. `SHA1` that 44-byte buffer (20-byte digest).
+3. Twofish-encrypt the first 16 bytes of the digest; that becomes word 0 of the
+   outgoing message.
+4. Run the rest of the message through the obfuscation PRNG below, then send.
+
+Verified: the reconstructed interleave buffers hash to the exact digests seen in
+the trace for both directions (`00f15a09…` incoming, `26ab20d9…` outgoing), and
+Twofish of the first block matches word 0 on the wire.
+
+### Message obfuscation PRNG
+The 36- and 44-byte handshake messages are scrambled by a word PRNG; word 0 is
+left alone and each later word is XORed with a stream word:
+
+    seed = field78 ^ 0x201F7790
+    x = seed;  for each later word:  x = (2*x + 0x4878) & 0xFFFFFFFF;  word ^= bswap32(x)
+
+Recovered the keystream from the live 44-byte message and confirmed it follows
+`x <- 2*x + 0x4878` in the byte-swapped domain exactly (two independent steps).
+Because it is a pure XOR, the same routine obfuscates on send and de-obfuscates
+on receive.  Constants: mix `0x201F7790`, step add `0x4878`.
+
+### First server record (type/body encoding)
+The first 112-byte record (standard record frame: encrypted header block, then
+ECB body, LCG tail padding) decodes to `(id=2, len=10, "New Server")` plus the
+version `0x654` (1620) and a copy of the key.  So record bodies are
+`(id, length, bytes)` tuples.  The **header block** is additionally scrambled and
+does not yet read as plain type+length — that is the next thing to pin down.

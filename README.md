@@ -27,9 +27,12 @@ Protocol reverse-engineering is in progress. What is established so far:
   2xx chat, 3xx private message, 4xx files, 5xx accounts, 6xx news, 7xx tracker,
   8xx process monitor, 9xx remote view, 10xx voice, 11xx folder access). See
   [docs/commands.md](docs/commands.md).
-- **Handshake**: a short key-exchange (36- and 44-byte messages, SHA-1 key
-  confirmation, message type 117 "SKPK") precedes the Twofish-encrypted session.
-  The exact key-agreement math is the current focus.
+- **Handshake**: a key-*confirmation* exchange (36- then 44-byte messages).
+  No RSA/DH: each side proves a shared 256-bit Twofish key derived from the
+  password (guest = expanded `SHA1("")`) by sending `Twofish(SHA1(interleave(
+  key, nonces)))`. Handshake messages are scrambled by a `2*x+0x4878` word PRNG.
+  Validated end-to-end against a live capture in `tests/test_vectors.py`. Open:
+  provenance of 3 key words and the scrambled record header layout.
 
 Full notes: [docs/protocol.md](docs/protocol.md).
 
