@@ -30,7 +30,7 @@ Toolbar::Toolbar(App &app)
 
 	status = AG_LabelNewS(body, AG_LABEL_HFILL, "not connected");
 	AG_WidgetCompileStyle(window); // the automatic height needs the fonts
-	AG_WindowSetGeometry(window, 10, 10, 162, -1);
+	placeWindow(window, 10, 10, 162, -1);
 }
 
 void Toolbar::setStatus(const std::string &text)

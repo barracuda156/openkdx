@@ -53,7 +53,7 @@ FileBrowser::FileBrowser(kdx::Client &c) : client(c)
 		makeButton(row, label);
 	makeButton(makeButtonRow(body), "Launch");
 
-	AG_WindowSetGeometry(window, 443, 262, 568, 418);
+	placeWindow(window, 443, 262, 568, 418);
 }
 
 void FileBrowser::openPath(const std::string &p)

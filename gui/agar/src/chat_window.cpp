@@ -23,7 +23,7 @@ ChatWindow::ChatWindow(kdx::Client &c) : client(c)
 	makeButton(row, "Rooms...");
 	makeButton(row, "Topic...");
 
-	AG_WindowSetGeometry(window, 96, 342, 540, 260);
+	placeWindow(window, 96, 342, 540, 260);
 }
 
 void ChatWindow::apply(const kdx::ChatLine &line)

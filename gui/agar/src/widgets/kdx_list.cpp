@@ -157,7 +157,9 @@ static void draw(void *obj)
 		drawRow(l, row);
 	AG_PopBlendingMode(l);
 
-	AG_DrawRectOutline(l, &l->wid.r, &AG_WCOLOR(l, AG_LINE_COLOR));
+	// Agar draws the right and bottom lines one pixel outside the rectangle.
+	const AG_Rect frame = {0, 0, l->wid.w - 1, l->wid.h - 1};
+	AG_DrawRectOutline(l, &frame, &AG_WCOLOR(l, AG_LINE_COLOR));
 	AG_WidgetDraw(l->bar);
 }
 

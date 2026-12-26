@@ -11,9 +11,13 @@ void registerWidgets()
 
 WindowParts makeWindow(const char *caption, Uint flags)
 {
-	AG_Window *w = AG_WindowNew(flags | AG_WINDOW_NOTITLE | AG_WINDOW_NOBACKGROUND);
+	const bool native = agDriverOps->wm == AG_WM_MULTIPLE;
+	flags |= AG_WINDOW_NOTITLE | AG_WINDOW_NOBACKGROUND;
+	if (native)
+		flags |= AG_WINDOW_NOBORDERS;
+	AG_Window *w = AG_WindowNew(flags);
 	AG_WindowSetCaptionS(w, caption);
-	if (flags & AG_WINDOW_NORESIZE) {
+	if (native || (flags & AG_WINDOW_NORESIZE)) {
 		AG_WindowSetBottomBorder(w, 0);
 		AG_SetPadding(w, "0 1 1 1");
 	}
@@ -29,6 +33,12 @@ WindowParts makeWindow(const char *caption, Uint flags)
 		AG_WindowFocus(static_cast<AG_Window *>(AG_PTR(1)));
 	}, "%p", w);
 	return {w, body};
+}
+
+void placeWindow(AG_Window *window, int x, int y, int w, int h)
+{
+	const int menuBar = agDriverOps->wm == AG_WM_MULTIPLE ? 24 : 0;
+	AG_WindowSetGeometry(window, x, y + menuBar, w, h);
 }
 
 void showAndFocus(AG_Window *window)

@@ -11,6 +11,7 @@ struct KdxTitlebar {
 	int caption; // surface, or -1
 	Box pressed;
 	bool moving;
+	int grabX, grabY;
 };
 
 void KdxTitlebarRegister();

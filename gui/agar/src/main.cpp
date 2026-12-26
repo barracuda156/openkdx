@@ -1,5 +1,8 @@
 #include "app.hpp"
 #include "headless.hpp"
+#ifdef __APPLE__
+#include "platform/cocoa_idle.h"
+#endif
 #include "skin.hpp"
 #include "ui.hpp"
 
@@ -62,6 +65,10 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+#ifdef __APPLE__
+	if (std::strcmp(agDriverOps->name, "cocoa") == 0 && KdxCocoaIdleInstall() == -1)
+		std::fprintf(stderr, "kdx-agar: idle wait: %s\n", AG_GetError());
+#endif
 	registerWidgets();
 
 	int status;

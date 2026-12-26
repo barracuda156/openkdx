@@ -47,6 +47,12 @@ add_custom_command(TARGET kdx-agar POST_BUILD
 		${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:kdx-agar>/assets)
 
 if(APPLE)
+	# Built as C with a flag, so that the project needs no OBJC language.
+	target_sources(kdx-agar PRIVATE src/platform/cocoa_idle.m)
+	set_source_files_properties(src/platform/cocoa_idle.m PROPERTIES
+		LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-Wno-unused-parameter")
+	target_link_libraries(kdx-agar PRIVATE "-Wl,-framework,Cocoa")
+
 	# Test tool for tools/run-headless.sh, never linked into the program.
 	add_library(cursorshim SHARED tools/cursorshim.c)
 	set_target_properties(cursorshim PROPERTIES PREFIX "" LINKER_LANGUAGE C)

@@ -36,13 +36,19 @@ static void drawFrame()
 	AG_Window *win;
 	AG_LockVFS(&agDrivers);
 	AGOBJECT_FOREACH_CHILD(drv, &agDrivers, ag_driver) {
-		AG_BeginRendering(drv);
+		bool begun = false;
 		AG_FOREACH_WINDOW(win, drv) {
+			if (!win->visible)
+				continue;
+			if (!begun)
+				AG_BeginRendering(drv);
+			begun = true;
 			AG_ObjectLock(win);
-			AG_WindowDraw(win);
+			AGDRIVER_CLASS(drv)->renderWindow(win);
 			AG_ObjectUnlock(win);
 		}
-		AG_EndRendering(drv);
+		if (begun)
+			AG_EndRendering(drv);
 	}
 	AG_UnlockVFS(&agDrivers);
 }

@@ -6,7 +6,7 @@ UserList::UserList()
 	window = win;
 	list = KdxListNew(body);
 	KdxListAddColumn(list, "Name", 0);
-	AG_WindowSetGeometry(window, 1040, 40, 200, 260);
+	placeWindow(window, 1040, 40, 200, 260);
 }
 
 void UserList::apply(const kdx::UserListChanged &change)

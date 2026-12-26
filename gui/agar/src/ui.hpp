@@ -22,6 +22,8 @@ struct WindowParts {
 };
 
 WindowParts makeWindow(const char *caption, Uint flags = 0);
+// Leaves room for the menu bar where windows are placed on the real screen.
+void placeWindow(AG_Window *window, int x, int y, int w, int h);
 void showAndFocus(AG_Window *window);
 
 AG_Box *makeButtonRow(AG_Box *parent);

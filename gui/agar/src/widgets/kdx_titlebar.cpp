@@ -39,10 +39,12 @@ static KdxTitlebar::Box boxAt(const KdxTitlebar *tb, int x, int y)
 static void init(void *obj)
 {
 	KdxTitlebar *tb = static_cast<KdxTitlebar *>(obj);
-	tb->wid.flags |= AG_WIDGET_HFILL | AG_WIDGET_USE_TEXT | AG_WIDGET_UNFOCUSED_BUTTONUP;
+	tb->wid.flags |= AG_WIDGET_HFILL | AG_WIDGET_USE_TEXT | AG_WIDGET_UNFOCUSED_BUTTONUP |
+	                 AG_WIDGET_UNFOCUSED_MOTION;
 	tb->caption = -1;
 	tb->pressed = KdxTitlebar::NoBox;
 	tb->moving = false;
+	tb->grabX = tb->grabY = 0;
 	AG_SetEvent(tb, "font-changed", [](AG_Event *event) {
 		KdxTitlebar *self = static_cast<KdxTitlebar *>(AG_SELF());
 		if (self->caption != -1)
@@ -92,7 +94,9 @@ static void draw(void *obj)
 	drawBox(tb, KdxTitlebar::CloseBox);
 	if (canZoom(tb))
 		drawBox(tb, KdxTitlebar::ZoomBox);
-	AG_DrawRectOutline(win, &AGWIDGET(win)->r, &AG_WCOLOR(win, AG_LINE_COLOR));
+	// Agar draws the right and bottom lines one pixel outside the rectangle.
+	const AG_Rect outline = {0, 0, AGWIDGET(win)->w - 1, AGWIDGET(win)->h - 1};
+	AG_DrawRectOutline(win, &outline, &AG_WCOLOR(win, AG_LINE_COLOR));
 }
 
 static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
@@ -102,9 +106,24 @@ static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
 		return;
 	tb->pressed = boxAt(tb, x, y);
 	tb->moving = tb->pressed == KdxTitlebar::NoBox;
+	tb->grabX = x;
+	tb->grabY = y;
 	if (tb->moving && AGDRIVER_SINGLE(tb->wid.drv))
 		AG_WM_MoveBegin(windowOf(tb));
 	AG_Redraw(tb);
+}
+
+// Single-window drivers move the window themselves after AG_WM_MoveBegin().
+static void mouseMotion(void *obj, int x, int y, int, int)
+{
+	KdxTitlebar *tb = static_cast<KdxTitlebar *>(obj);
+	if (!tb->moving || AGDRIVER_SINGLE(tb->wid.drv))
+		return;
+	// The window follows, so the pointer is back at the grab point next time. A
+	// zero move must not reach Agar: only the system's move notification resets
+	// the coordinates that AG_WindowMove() changes.
+	if (x != tb->grabX || y != tb->grabY)
+		AG_WindowMove(windowOf(tb), x - tb->grabX, y - tb->grabY);
 }
 
 // Agar's framebuffer drivers clear only part of the desktop that a moved or
@@ -157,6 +176,7 @@ void KdxTitlebarRegister()
 	c->size_request = sizeRequest;
 	c->mouse_button_down = mouseButtonDown;
 	c->mouse_button_up = mouseButtonUp;
+	c->mouse_motion = mouseMotion;
 	titlebarClass = c;
 }
 
