@@ -13,6 +13,7 @@
 #include "prompt_window.hpp"
 #include "server_window.hpp"
 #include "toolbar.hpp"
+#include "tracker_window.hpp"
 #include "transfers_window.hpp"
 #include "user_list.hpp"
 
@@ -69,12 +70,21 @@ public:
 
 	void showMessage(const std::string &text) { message.show(text); }
 
+	// For the tracker window, on a server that a tracker lists: a guest login
+	// at once, the Connect window filled in, or the Bookmark window filled in.
+	void connectToListed(const kdx::TrackerServer &server);
+	void openListedInConnect(const kdx::TrackerServer &server);
+	void bookmarkListed(const kdx::TrackerServer &server);
+
 private:
 	enum class Link { Idle, Connecting, Connected };
 
 	Options options_;
 	std::unique_ptr<kdx::Client> client_;
+	// A tracker is read over a connection of its own, beside the server's.
+	std::unique_ptr<kdx::Client> trackerClient_;
 	AG_EventSink *sink_ = nullptr;
+	AG_EventSink *trackerSink_ = nullptr;
 	kdx::AddressBook book_;
 	// False after a failed load: a save would replace the file that could not be read.
 	bool bookSaves_ = true;
@@ -92,6 +102,8 @@ private:
 	int editing_ = -1;
 
 	static int onNotify(AG_EventSink *, AG_Event *event);
+	static int onTrackerNotify(AG_EventSink *, AG_Event *event);
+	void openTracker(const kdx::ConnectOptions &tracker, const std::string &name);
 	void apply(const kdx::Event &event);
 
 	bool submitConnect(const kdx::Bookmark &values);
@@ -117,6 +129,7 @@ public:
 	NewsWindow news;
 	TransfersWindow transfers{*client_};
 	GreetingWindow greeting;
+	TrackerWindow tracker{*this, *trackerClient_};
 	MessagesWindow privateMessages{*this, *client_};
 	AddressBookWindow addressBook;
 	ServerWindow connectWindow;

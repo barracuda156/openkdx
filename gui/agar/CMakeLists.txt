@@ -48,6 +48,7 @@ add_executable(kdx-agar
 	src/skin.cpp
 	src/toolbar.cpp
 	src/top_menu.cpp
+	src/tracker_window.cpp
 	src/transfers_window.cpp
 	src/ui.cpp
 	src/user_list.cpp

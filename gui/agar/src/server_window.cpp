@@ -1,5 +1,7 @@
 #include "server_window.hpp"
 
+#include "widgets/kdx_menu.hpp"
+
 #include <algorithm>
 #include <vector>
 
@@ -68,8 +70,11 @@ ServerWindow::ServerWindow(Kind kind, Submit submit) : submit_(std::move(submit)
 	AG_BoxSetSpacing(body, 8);
 
 	Form form{body, {}};
-	if (connect)
-		Form::textCell(form.row("Type:"), "Server"); // the only kind the core can reach
+	AG_Box *typeRow = form.row("Type:");
+	AG_Box *typeCell = AG_BoxNewHoriz(typeRow, 0);
+	AG_BoxSizeHint(typeCell, 130, -1);
+	type = KdxPopupButtonNew(typeCell);
+	AG_SetEvent(type, "popup-pressed", call<&ServerWindow::showTypes>, "%p", this);
 	name = form.field("Name:");
 	address = form.field("Address:");
 	login = form.field("Login:");
@@ -83,6 +88,7 @@ ServerWindow::ServerWindow(Kind kind, Submit submit) : submit_(std::move(submit)
 	makeDialogButton(row, connect ? "Connect" : "Save", call<&ServerWindow::submit>, this, true);
 	onKey<&ServerWindow::cancel>(window, body, AG_KEY_ESCAPE, this);
 
+	setTracker(false);
 	form.alignCaptions(window);
 	if (connect)
 		placeWindow(window, 20, 290, 395, -1);
@@ -102,8 +108,30 @@ void ServerWindow::open(const kdx::Bookmark &values)
 	open();
 }
 
+void ServerWindow::showTypes()
+{
+	std::vector<KdxMenuItem> items;
+	for (const bool tracker : {false, true})
+		items.push_back({tracker ? "Tracker" : "Server", [this, tracker] { setTracker(tracker); },
+		                 true, tracker == tracker_});
+	KdxMenuPopup(type, 0, AGWIDGET(type)->h, std::move(items), AGWIDGET(type)->w);
+}
+
+void ServerWindow::setTracker(bool tracker)
+{
+	tracker_ = tracker;
+	KdxPopupButtonSetText(type, tracker ? "Tracker" : "Server");
+	for (AG_Textbox *tb : {login, password}) {
+		if (tracker)
+			AG_WidgetDisable(tb);
+		else
+			AG_WidgetEnable(tb);
+	}
+}
+
 void ServerWindow::fill(const kdx::Bookmark &values)
 {
+	setTracker(values.tracker);
 	setText(name, values.name);
 	setText(address, values.address);
 	setText(login, values.login);
@@ -115,8 +143,11 @@ kdx::Bookmark ServerWindow::values() const
 	kdx::Bookmark b;
 	b.name = trimmed(textOf(name));
 	b.address = trimmed(textOf(address));
-	b.login = textOf(login);
-	b.password = textOf(password);
+	b.tracker = tracker_;
+	if (!tracker_) {
+		b.login = textOf(login);
+		b.password = textOf(password);
+	}
 	return b;
 }
 

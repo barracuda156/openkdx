@@ -2,6 +2,7 @@
 # Run the headless scripts against a fresh test server:
 #   run-scripts.sh BUILD_DIR OUT_DIR [SCRIPT...]
 # One line per script with its exit status; captures and logs in OUT_DIR/SCRIPT.
+# The tracker script runs only if TRACKER=HOST:PORT names a tracker.
 # The test server's files are kept in OUT_DIR/../srv between runs.
 set -u
 build=$1; out=$2; shift 2
@@ -42,6 +43,10 @@ want connect && run connect --script-address $addr
 want connect-fail && run connect-fail
 want addressbook && run addressbook --script-address $addr
 want menus && run menus --script-address $addr
+# With TRACKER=HOST:PORT, a tracker to read; the original's has eight groups.
+if [ -n "${TRACKER:-}" ] && want tracker; then
+	KDX_SCRIPT_SERVER=$addr run tracker --script-address "$TRACKER"
+fi
 want browse && run browse --server $addr
 want list && run list --server $addr --path "/downloads/big list"
 want chat && run chat --server $addr

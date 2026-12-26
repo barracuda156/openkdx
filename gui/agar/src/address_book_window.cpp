@@ -45,7 +45,7 @@ void AddressBookWindow::fill(const std::vector<kdx::Bookmark> &bookmarks, int se
 	std::vector<KdxListRow> rows;
 	rows.reserve(bookmarks.size());
 	for (const kdx::Bookmark &b : bookmarks)
-		rows.push_back({printable(b.name), "Server"});
+		rows.push_back({printable(b.name), b.tracker ? "Tracker" : "Server"});
 	KdxListSetRows(list, std::move(rows));
 	KdxListSelect(list, selectedRow);
 }

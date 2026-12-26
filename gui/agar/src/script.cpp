@@ -1124,6 +1124,105 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"still-running", [] {}},
 		};
 	}
+	// --script-address is a tracker; KDX_SCRIPT_SERVER, HOST:PORT, is a server
+	// that the fed list names, so that a double click can log in.
+	if (script == "tracker") {
+		const char *listed = std::getenv("KDX_SCRIPT_SERVER");
+		kdx::ConnectOptions server;
+		if (listed == nullptr || !kdx::parseAddress(listed, server))
+			AG_FatalErrorV("KDX", "KDX_SCRIPT_SERVER is not HOST:PORT");
+		return {
+		    {"type-menu", [&app] { app.showConnect(); AG_WindowProcessQueued(); clickOn(app.connectWindow.type); }},
+		    {"tracker-chosen", [] { choose("Tracker"); }},
+		    {"groups",
+		     [&app, address] {
+			     clickOn(app.connectWindow.address);
+			     type(address.c_str());
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     kLogin},
+		    {"empty-group",
+		     [&app] {
+			     mustBeShown(app.tracker.window, true, "the tracker window");
+			     if (app.tracker.groupItems.size() != 8 || app.tracker.groupItems[4].name != "General")
+				     AG_FatalErrorV("KDX", "the tracker did not list its eight groups");
+			     clickRow(app.tracker.groups, 4);
+		     },
+		     1000},
+		    {"fed-servers",
+		     [&app, server] {
+			     kdx::TrackerServerList list;
+			     list.group = "General";
+			     list.servers.push_back({"kdx-agar test", "the server of the scripts", server.host,
+			                             server.port, 1, 1798761600});
+			     list.servers.push_back(
+			         {"A Server With A Rather Long Name Indeed", "", "192.0.2.7", 10700, 12, 0});
+			     list.servers.push_back({"\xd0\xa1\xd0\xb5\xd1\x80\xd0\xb2\xd0\xb5\xd1\x80",
+			                             "caf\xc3\xa9 :: a description that is wider than its column "
+			                             "and has to be cut at the edge of the list",
+			                             "198.51.100.20", 10701, 300, 1766000000});
+			     app.tracker.apply(list);
+		     }},
+		    {"server-menu", [&app] { contextOnRow(app.tracker.servers, 0); }},
+		    {"bookmark-filled", [] { choose("Add Bookmark..."); }},
+		    {"bookmark-saved",
+		     [&app] {
+			     press(app.bookmarkWindow.window, "Save");
+			     app.showAddressBook();
+		     }},
+		    {"double-click-connects",
+		     [&app] {
+			     showAndFocus(app.tracker.window);
+			     AG_WindowProcessQueued();
+			     clickRow(app.tracker.servers, 0);
+			     clickRow(app.tracker.servers, 0);
+		     },
+		     kLogin},
+		    {"tracker-bookmark",
+		     [&app, address] {
+			     if (!app.connected())
+				     AG_FatalErrorV("KDX", "no login at the listed server");
+			     app.newBookmark();
+			     AG_WindowProcessQueued();
+			     clickOn(app.bookmarkWindow.type);
+			     choose("Tracker");
+			     clickOn(app.bookmarkWindow.name);
+			     type("My Tracker");
+			     clickOn(app.bookmarkWindow.address);
+			     type(address.c_str());
+			     key(AG_KEY_RETURN, '\r');
+		     }},
+		    {"closed", [&app] { clickBox(app.tracker.window, KdxTitlebar::CloseBox); }},
+		    {"opened-from-the-book",
+		     [&app] {
+			     printBook(app, "with a tracker");
+			     mustBeShown(app.tracker.window, false, "the tracker window after its close box");
+			     app.showAddressBook();
+			     AG_WindowProcessQueued();
+			     clickRow(app.addressBook.list, 1);
+			     clickRow(app.addressBook.list, 1);
+		     },
+		     kLogin},
+		    {"nobody-there",
+		     [&app] {
+			     mustBeShown(app.tracker.window, true, "the tracker window from the bookmark");
+			     if (app.tracker.groupItems.size() != 8)
+				     AG_FatalErrorV("KDX", "no groups after the bookmark");
+			     app.showConnect();
+			     AG_WindowProcessQueued();
+			     clickOn(app.connectWindow.type);
+			     choose("Tracker");
+			     clickOn(app.connectWindow.address);
+			     command(SDL_SCANCODE_A);
+		     }},
+		    {"refused",
+		     [] {
+			     type("127.0.0.1:1");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1500},
+		};
+	}
 	if (script == "shortcuts")
 		return {
 		    {"command-k", [] { command(SDL_SCANCODE_K); }},

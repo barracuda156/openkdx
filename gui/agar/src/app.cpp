@@ -32,16 +32,17 @@ std::string sentence(std::string text)
 std::string unreadable(const std::string &address)
 {
 	if (address.empty())
-		return "Type the address of a server.";
+		return "Type the address of a server or a tracker.";
 	return "The address \"" + address + "\" cannot be read. Type a host name or number, and "
-	       "a port after a colon if it is not 10700: kdx.example.org:10701, or [::1]:10701 "
-	       "for IPv6.";
+	       "a port after a colon if it is not the usual one (10700, or 10800 for a tracker): "
+	       "kdx.example.org:10701, or [::1]:10701 for IPv6.";
 }
 
 } // namespace
 
 App::App(const Options &options)
-    : options_(options), client_(kdx::makeClient()), toolbar(*this), files(*this, *client_),
+    : options_(options), client_(kdx::makeClient()), trackerClient_(kdx::makeClient()),
+      toolbar(*this), files(*this, *client_),
       chat(*this, *client_), users(*this), news(*client_), addressBook(*this),
       connectWindow(ServerWindow::Connect,
                     [this](const kdx::Bookmark &values) { return submitConnect(values); }),
@@ -49,7 +50,9 @@ App::App(const Options &options)
                      [this](const kdx::Bookmark &values) { return submitBookmark(values); })
 {
 	sink_ = AG_AddEventSink(AG_SINK_READ, client_->notifyFd(), 0, onNotify, "%p", this);
-	if (sink_ == nullptr)
+	trackerSink_ = AG_AddEventSink(AG_SINK_READ, trackerClient_->notifyFd(), 0, onTrackerNotify,
+	                               "%p", this);
+	if (sink_ == nullptr || trackerSink_ == nullptr)
 		AG_FatalError(nullptr);
 
 	AG_WindowShow(toolbar.window);
@@ -71,6 +74,50 @@ App::App(const Options &options)
 App::~App()
 {
 	AG_DelEventSink(sink_);
+	AG_DelEventSink(trackerSink_);
+}
+
+int App::onTrackerNotify(AG_EventSink *, AG_Event *event)
+{
+	App *app = static_cast<App *>(AG_PTR(1));
+	kdx::Event e;
+	while (app->trackerClient_->poll(e))
+		app->tracker.apply(e);
+	return 0;
+}
+
+void App::openTracker(const kdx::ConnectOptions &server, const std::string &name)
+{
+	tracker.open(server, name.empty() ? hostAndPort(server) : name);
+}
+
+static kdx::Bookmark bookmarkOf(const kdx::TrackerServer &listed)
+{
+	kdx::ConnectOptions server;
+	server.host = listed.host;
+	server.port = listed.port;
+	kdx::Bookmark b;
+	b.name = listed.name;
+	b.address = kdx::formatAddress(server);
+	return b;
+}
+
+void App::connectToListed(const kdx::TrackerServer &listed)
+{
+	if (submitConnect(bookmarkOf(listed)))
+		connectWindow.fill(bookmarkOf(listed));
+}
+
+void App::openListedInConnect(const kdx::TrackerServer &listed)
+{
+	connectFrom_ = -1;
+	connectWindow.open(bookmarkOf(listed));
+}
+
+void App::bookmarkListed(const kdx::TrackerServer &listed)
+{
+	editing_ = -1;
+	bookmarkWindow.open(bookmarkOf(listed));
 }
 
 int App::onNotify(AG_EventSink *, AG_Event *event)
@@ -105,7 +152,10 @@ bool App::submitConnect(const kdx::Bookmark &values)
 		showMessage(unreadable(values.address));
 		return false;
 	}
-	connectTo(server, values.name, connectFrom_);
+	if (values.tracker)
+		openTracker(server, values.name);
+	else
+		connectTo(server, values.name, connectFrom_);
 	return true;
 }
 
@@ -239,7 +289,10 @@ void App::connectBookmark()
 		showMessage(unreadable(bookmark.address));
 		return;
 	}
-	connectTo(server, bookmark.name, row);
+	if (bookmark.tracker)
+		openTracker(server, bookmark.name);
+	else
+		connectTo(server, bookmark.name, row);
 }
 
 bool App::submitBookmark(const kdx::Bookmark &values)
@@ -249,6 +302,7 @@ bool App::submitBookmark(const kdx::Bookmark &values)
 		showMessage("Give the bookmark a name.");
 		return false;
 	}
+	server.tracker = values.tracker;
 	if (!kdx::parseAddress(values.address, server)) {
 		showMessage(unreadable(values.address));
 		return false;
@@ -341,6 +395,8 @@ void App::apply(const kdx::Event &event)
 		                           "\n\n" + sentence(e.reason));
 	               },
 	               [](const kdx::ServerInfo &) {},
+	               [](const kdx::TrackerGroupList &) {},
+	               [](const kdx::TrackerServerList &) {},
 	               [this](const kdx::Greeting &e) {
 		               if (abandoned_ == 0 && link_ == Link::Connected)
 			               greeting.show(sessionName_, e.text);
