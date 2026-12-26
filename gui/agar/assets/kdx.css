@@ -1,0 +1,195 @@
+/*
+ * KDX look for Agar 1.7. Derived from Agar's default style.css (BSD licence,
+ * Copyright (c) Julien Nadeau Carriere). It replaces the default sheet, so
+ * every class needs its metrics here.
+ *
+ * Palette, measured from the original client:
+ *   333 window and list background   444 buttons, headers, scroll thumb
+ *   222 unfocused title, trough      8f8f8f / 111 bevel light and dark
+ *   9c1f14 focused title, focus      f7ce46 selection
+ */
+
+AG_Window {
+	padding: 0;
+	color: #333;
+	high-color: #333;
+	low-color: #333;
+	line-color: #000;
+	background-color: #333;
+	text-color: #fff;
+}
+
+/* Everything inside a window body inherits this font. */
+AG_Box {
+	font-family: dejavu-sans;
+	font-weight: bold;
+	font-size: 12pt;
+	padding: 0;
+	spacing: 6 6;
+	high-color: #000;
+	low-color: #000;
+}
+AG_Button {
+	padding: 2 10 3 10;
+	color: #444;
+	color#disabled: #3a3a3a;
+	color#hover: #4e4e4e;
+	high-color: #8f8f8f;
+	low-color: #111;
+	text-color: #fff;
+	text-color#disabled: #909090;
+	selection-color: #9c1f14;
+}
+AG_Checkbox {
+	spacing: 5;
+	color: #444;
+	high-color: #8f8f8f;
+	low-color: #111;
+	background-color: #000;
+}
+AG_Combo > "input" {
+	padding: 0 0 2 0;
+}
+AG_Combo > "trigger" {
+	padding: 2;
+}
+AG_Console {
+	padding: 4;
+	spacing: 3;
+	background-color: #333;
+	text-color: #fff;
+}
+AG_Editable {
+	padding: 1 3 1 3;
+	background-color: #0000;
+	selection-color: #9c1f14;
+}
+AG_FileDlg {
+	spacing: 2;
+	padding: 3;
+}
+AG_Icon {
+	spacing: 4 0;
+}
+AG_Label {
+	padding: 1 2 1 2;
+	font-weight: normal;
+	background-color: #0000;
+	text-color: #8f8f8f;
+}
+AG_Menu {
+	padding: 2 5 2 5;
+	color: #444;
+	color#disabled: #9c1f14;
+	selection-color: #9c1f14;
+	text-color: #fff;
+	text-color#disabled: #909090;
+}
+AG_MenuView {
+	font-family: dejavu-sans;
+	font-weight: bold;
+	font-size: 12pt;
+	padding: 3 8 3 8;
+	spacing: 8 0;
+	color: #444;
+	high-color: #8f8f8f;
+	low-color: #111;
+	selection-color: #9c1f14;
+	color#disabled: #9c1f14;
+	text-color: #fff;
+	text-color#disabled: #909090;
+}
+AG_Notebook {
+	margin: 2;
+}
+AG_Numerical > AG_Button {
+	padding: 0;
+	font-size: 55%;
+}
+AG_Pane {
+	color: #444;
+	color#hover: #4e4e4e;
+	line-color#hover: #8f8f8f;
+}
+AG_ProgressBar {
+	font-size: 10pt;
+	padding: 1;
+	color: #9c1f14;
+	background-color: #000;
+	high-color: #111;
+	low-color: #8f8f8f;
+}
+AG_Radio {
+	spacing: 1;
+}
+AG_Scrollbar {
+	font-family: algue;
+	font-weight: normal;
+	font-size: 8pt;
+	color: #444;
+	color#hover: #4e4e4e;
+	high-color: #8f8f8f;
+	low-color: #111;
+	background-color: #222;
+	text-color: #fff;
+}
+AG_Separator {
+	padding: 4;
+	line-color: #222;
+}
+AG_Statusbar {
+	padding: 2;
+	spacing: 1;
+}
+AG_Table {
+	color: #444;
+	high-color: #444;
+	low-color: #000;
+	line-color: #333;
+	background-color: #333;
+	selection-color: #f7ce46;
+	text-color: #fff;
+}
+AG_Textbox {
+	padding: 1;
+	spacing: 5;
+	color: #444;
+	high-color: #111;
+	low-color: #8f8f8f;
+	background-color: #000;
+	text-color: #fff;
+}
+AG_Titlebar {
+	padding: 1;
+	spacing: 1;
+	color: #9c1f14;
+	color#disabled: #222;
+	high-color: #8f8f8f;
+	low-color: #111;
+	text-color: #fff;
+}
+AG_Titlebar > AG_Label {
+	font-family: dejavu-sans;
+	font-weight: bold;
+	font-size: 12pt;
+	background-color: #0000;
+	padding: 1 0 1 2;
+	text-color: #fff;
+}
+AG_Titlebar > AG_Button {
+	padding: 0 5 0 5;
+	color: #0000;
+	color#hover: #4e4e4e;
+}
+AG_Tlist {
+	padding: 1 0 2 0;
+	spacing: 4 0;
+	selection-color: #9c1f14;
+}
+AG_Toolbar {
+	padding: 0;
+	spacing: 1;
+}
+AG_UCombo > "trigger" {
+	padding: 3;
+}

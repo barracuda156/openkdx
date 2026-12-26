@@ -30,9 +30,13 @@ target_link_libraries(agar INTERFACE ${AGAR_LIBS})
 add_executable(kdx-agar
 	src/app.cpp
 	src/headless.cpp
-	src/main.cpp)
+	src/main.cpp
+	src/skin.cpp)
 target_include_directories(kdx-agar PRIVATE src)
 target_link_libraries(kdx-agar PRIVATE kdxcore agar)
+add_custom_command(TARGET kdx-agar POST_BUILD
+	COMMAND ${CMAKE_COMMAND} -E create_symlink
+		${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:kdx-agar>/assets)
 
 if(APPLE)
 	# Test tool for tools/run-headless.sh, never linked into the program.

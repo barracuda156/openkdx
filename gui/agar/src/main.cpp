@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "headless.hpp"
+#include "skin.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -7,7 +8,8 @@
 
 static void usage(FILE *to)
 {
-	std::fputs("usage: kdx-agar [--driver SPEC] [--shot FILE [--after MS]]\n", to);
+	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR]\n"
+	           "                [--shot FILE [--after MS]]\n", to);
 }
 
 static bool parse(int argc, char *argv[], Options &o)
@@ -19,6 +21,8 @@ static bool parse(int argc, char *argv[], Options &o)
 		const char *value = argv[++i];
 		if (arg == "--driver")
 			o.driver = value;
+		else if (arg == "--assets")
+			o.assets = value;
 		else if (arg == "--shot")
 			o.shot = value;
 		else if (arg == "--after")
@@ -36,12 +40,14 @@ int main(int argc, char *argv[])
 		return 0;
 	}
 	Options options;
+	options.assets = defaultAssetsDir();
 	if (!parse(argc, argv, options)) {
 		usage(stderr);
 		return 2;
 	}
 	if (AG_InitCore("kdx-agar", 0) == -1 ||
-	    AG_InitGraphics(options.driver.empty() ? nullptr : options.driver.c_str()) == -1) {
+	    AG_InitGraphics(options.driver.empty() ? nullptr : options.driver.c_str()) == -1 ||
+	    !loadSkin(options.assets)) {
 		std::fprintf(stderr, "kdx-agar: %s\n", AG_GetError());
 		return 1;
 	}
