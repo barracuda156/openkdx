@@ -23,8 +23,8 @@ run on the G4.
 ## Checked on screen by the user (2026-12-26)
 
 - `sdl2gl`: looks fine.
-- `cocoa`: windows have no system title bar, as intended. They cannot be
-  resized (open issue 3).
+- `cocoa`: windows have no system title bar, as intended. They could not be
+  resized. A resize corner was added, not yet checked on screen.
 - Cmd+C and Cmd+V did not work. After a first fix, pasting from the text
   field's menu worked, so the system clipboard can be read.
 - Typed text went to Terminal instead of the program. After a second fix,
@@ -36,6 +36,10 @@ run on the G4.
 
 ## Not verified
 
+- `cocoa`: the resize corner and the zoom box. Both now size the window through
+  AppKit (`KdxCocoaSetGeometry()`), which has only been compiled. The rest of
+  the resizing code is the same for all drivers and is tested by `--script
+  windows`.
 - `cocoa`: copying into other programs and typing after a return with Cmd+Tab
   were on the list for the check that the user answered with "it works", but
   not confirmed one by one.
@@ -93,6 +97,7 @@ In `docs/agar-gui/shots/`, all 1280x900 from the G5 under `sdl2fb`:
 | `two-windows.png` | focused and unfocused title bar |
 | `closed.png`, `reopened.png` | the close box hides a window, the toolbar shows it again |
 | `zoomed.png` | the zoom box |
+| `resized.png` | a window made larger with its corner |
 | `list-5000.png` | the end of a list of 5000 rows |
 | `cyrillic.png` | a Cyrillic file name |
 | `news.png`, `transfers.png` | the stretch windows |
@@ -127,6 +132,8 @@ not use this code.
   one text colour, and white on yellow is unreadable.
 - The toolbar has a title bar like every other window, as the plan says. The
   original shows a server banner there.
+- The resize corner has a faint mark; the original shows none. Without it there
+  would be no hint under `cocoa`, which cannot change the pointer.
 - Buttons have straight bevels; the original's are slightly irregular.
 - News has only the two buttons that can be read in the reference image.
 - Extra option `--path` (folder to open first), used for the long list.
@@ -182,6 +189,14 @@ Bugs:
   keeps its old look until something else redraws it. Our title bar asks for
   the redraw.
 
+- `drv_cocoa.m:1482`: `COCOA_MoveResizeWindow()` places the top left corner and
+  then calls `setContentSize:`, which as far as we know keeps the bottom left
+  one, so the window would move up when it grows. We set the whole frame.
+- `drv_cocoa.m:474` and `window.c:1822`: maximising uses the full display from
+  the top, so a borderless window ends up with its title bar behind the menu
+  bar. We use the visible part of the screen. Both found by reading.
+- `drv_cocoa.m:1587`: pointer shapes are not implemented.
+
 Behaviour to know:
 
 - `widget.c:1359`: a widget whose child has the focus counts as focused, so
@@ -202,8 +217,8 @@ Behaviour to know:
 1. The rest of the on-screen checks, listed under "Not verified".
 2. Timing on the G4. If `sdl2fb` or `sdl2gl` is too slow there, start with the
    text blit above.
-3. Borderless Cocoa windows cannot be resized by hand, only zoomed. That needs
-   a resize corner of our own.
+3. Windows resize only from the bottom right corner, and under `cocoa` the
+   pointer does not change there.
 4. In Cocoa mode window positions assume a screen of about 1280x900, and Agar
    places windows relative to the main display only.
 5. The path label is up to 2 pixels taller for some names, which shifts the

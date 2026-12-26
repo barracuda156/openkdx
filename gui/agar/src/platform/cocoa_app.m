@@ -1,9 +1,8 @@
 #import <Cocoa/Cocoa.h>
 
-#include "cocoa_app.h"
+#import <objc/runtime.h>
 
-#include <agar/core.h>
-#include <agar/gui.h>
+#include "cocoa_app.h"
 
 #define IDLE_SLICE 0.010
 
@@ -101,4 +100,66 @@ KdxCocoaInstall(void)
 	if (rv != noErr)
 		AG_SetError("TransformProcessType: %d", (int)rv);
 	return (AG_AddEventSpinner(Spin, NULL) != NULL && rv == noErr) ? 0 : -1;
+}
+
+static NSWindow *
+NativeWindow(AG_Window *win)
+{
+	NSArray *windows = [NSApp windows];
+	NSUInteger i;
+
+	for (i = 0; i < [windows count]; i++) {
+		NSWindow *w = [windows objectAtIndex:i];
+		void *owner = NULL;
+
+		if (object_getInstanceVariable(w, "_agarWindow", &owner) != NULL &&
+		    owner == win)
+			return (w);
+	}
+	return (nil);
+}
+
+/* Between Agar's and Cocoa's vertical axis. */
+static int
+FlipY(CGFloat y)
+{
+	return ((int)CGDisplayPixelsHigh(kCGDirectMainDisplay) - (int)y);
+}
+
+/* Agar follows through the window's resize notification, which also redraws. */
+void
+KdxCocoaSetGeometry(AG_Window *win, const AG_Rect *r)
+{
+	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+	[NativeWindow(win) setFrame:NSMakeRect(r->x, FlipY(r->y + r->h), r->w, r->h)
+	                   display:YES];
+	[pool release];
+}
+
+int
+KdxCocoaUsableScreen(AG_Window *win, AG_Rect *r)
+{
+	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+	NSScreen *screen = [NativeWindow(win) screen];
+
+	if (screen != nil) {
+		const NSRect area = [screen visibleFrame];
+
+		r->x = (int)area.origin.x;
+		r->y = FlipY(area.origin.y + area.size.height);
+		r->w = (int)area.size.width;
+		r->h = (int)area.size.height;
+	}
+	[pool release];
+	return (screen != nil) ? 0 : -1;
+}
+
+void
+KdxCocoaPointer(int *x, int *y)
+{
+	const NSPoint p = [NSEvent mouseLocation];
+
+	*x = (int)p.x;
+	*y = FlipY(p.y);
 }

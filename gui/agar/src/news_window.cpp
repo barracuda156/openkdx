@@ -29,6 +29,8 @@ NewsWindow::NewsWindow(kdx::Client &c) : client(c)
 	makeButton(row, "Post...");
 
 	placeWindow(window, 277, 17, 618, 418);
+	// Agar adds up the widths of the two lists, but then makes them equal.
+	AG_WindowSetMinSize(window, 520, window->hMin);
 }
 
 void NewsWindow::refresh()

@@ -40,7 +40,9 @@ add_executable(kdx-agar
 	src/transfers_window.cpp
 	src/ui.cpp
 	src/user_list.cpp
+	src/window_geometry.cpp
 	src/widgets/kdx_list.cpp
+	src/widgets/kdx_resize_corner.cpp
 	src/widgets/kdx_titlebar.cpp)
 target_include_directories(kdx-agar PRIVATE src)
 target_link_libraries(kdx-agar PRIVATE kdxcore agar)

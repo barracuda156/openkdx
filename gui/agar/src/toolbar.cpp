@@ -29,7 +29,6 @@ Toolbar::Toolbar(App &app)
 		makeButton(buttons, c.label, c.fn, &app);
 
 	status = AG_LabelNewS(body, AG_LABEL_HFILL, "not connected");
-	AG_WidgetCompileStyle(window); // the automatic height needs the fonts
 	placeWindow(window, 10, 10, 162, -1);
 }
 

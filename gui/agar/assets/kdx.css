@@ -10,7 +10,7 @@
  */
 
 AG_Window {
-	padding: 0 1 0 1;
+	padding: 0 1 1 1;
 	color: #333;
 	high-color: #333;
 	low-color: #333;
@@ -31,6 +31,11 @@ KdxTitlebar {
 	low-color: #111;
 	line-color: #111;
 	text-color: #fff;
+}
+
+KdxResizeCorner {
+	background-color: #333;
+	line-color: #777;
 }
 
 /* color is the header, low-color the text on the selection. */

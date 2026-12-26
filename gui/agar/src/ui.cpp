@@ -1,28 +1,29 @@
 #include "ui.hpp"
 
 #include "widgets/kdx_list.hpp"
+#include "widgets/kdx_resize_corner.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
+#include <algorithm>
 #include <cstdio>
+
+constexpr int kLeastWidth = 160, kLeastHeight = 140;
 
 void registerWidgets()
 {
 	KdxListRegister();
+	KdxResizeCornerRegister();
 	KdxTitlebarRegister();
 }
 
 WindowParts makeWindow(const char *caption, Uint flags)
 {
-	const bool native = agDriverOps->wm == AG_WM_MULTIPLE;
 	flags |= AG_WINDOW_NOTITLE | AG_WINDOW_NOBACKGROUND;
-	if (native)
+	if (agDriverOps->wm == AG_WM_MULTIPLE)
 		flags |= AG_WINDOW_NOBORDERS;
 	AG_Window *w = AG_WindowNew(flags);
 	AG_WindowSetCaptionS(w, caption);
-	if (native || (flags & AG_WINDOW_NORESIZE)) {
-		AG_WindowSetBottomBorder(w, 0);
-		AG_SetPadding(w, "0 1 1 1");
-	}
+	AG_WindowSetBottomBorder(w, 0);
 	KdxTitlebarNew(w);
 	if (!(flags & AG_WINDOW_MAIN))
 		AG_WindowSetCloseAction(w, AG_WINDOW_HIDE);
@@ -34,12 +35,23 @@ WindowParts makeWindow(const char *caption, Uint flags)
 	AG_SetEvent(body, "mouse-button-down", [](AG_Event *event) {
 		AG_WindowFocus(static_cast<AG_Window *>(AG_PTR(1)));
 	}, "%p", w);
+	if (!(flags & AG_WINDOW_NORESIZE))
+		KdxResizeCornerNew(w);
 	return {w, body};
 }
 
 void placeWindow(AG_Window *window, int x, int y, int w, int h)
 {
 	const int menuBar = agDriverOps->wm == AG_WM_MULTIPLE ? 24 : 0;
+	AG_WidgetCompileStyle(window); // sizes need the fonts
+	if (!(window->flags & AG_WINDOW_NORESIZE)) {
+		const AG_Widget *wid = AGWIDGET(window);
+		AG_SizeReq least;
+		AG_WidgetSizeReq(window, &least);
+		AG_WindowSetMinSize(window,
+		                    std::min(std::max(least.w, kLeastWidth), w) - wid->paddingLeft - wid->paddingRight,
+		                    std::min(std::max(least.h, kLeastHeight), h) - wid->paddingTop - wid->paddingBottom);
+	}
 	AG_WindowSetGeometry(window, x, y + menuBar, w, h);
 }
 

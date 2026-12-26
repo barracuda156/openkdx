@@ -279,6 +279,12 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     moveTo(r.x2 - 3, r.y2 - 3);
 			     dragBy(120, 60);
 		     }},
+		    {"resize-to-least",
+		     [&f] {
+			     const AG_Rect2 &r = AGWIDGET(f.window)->rView;
+			     moveTo(r.x2 - 1, r.y2 - 1);
+			     dragBy(-600, -500);
+		     }},
 		    {"drag",
 		     [&app] {
 			     const AG_Rect2 &r = titlebar(app.chat.window)->wid.rView;

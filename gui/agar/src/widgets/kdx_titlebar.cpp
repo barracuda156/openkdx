@@ -1,5 +1,7 @@
 #include "kdx_titlebar.hpp"
 
+#include "../window_geometry.hpp"
+
 #include <initializer_list>
 
 constexpr int kBoxSize = 9;
@@ -126,18 +128,6 @@ static void mouseMotion(void *obj, int x, int y, int, int)
 		AG_WindowMove(windowOf(tb), x - tb->grabX, y - tb->grabY);
 }
 
-// Agar's framebuffer drivers clear only part of the desktop that a moved or
-// restored window used to cover.
-static void repaintDesktop(AG_Driver *drv)
-{
-	if (!AGDRIVER_SINGLE(drv) || AGDRIVER_CLASS(drv)->type != AG_FRAMEBUFFER)
-		return;
-	AG_DriverSw *dsw = AGDRIVERSW(drv);
-	const AG_Rect r = {0, 0, static_cast<int>(dsw->w), static_cast<int>(dsw->h)};
-	AGDRIVER_CLASS(drv)->fillRect(drv, &r, &dsw->bgColor);
-	dsw->flags |= AG_DRIVER_SW_REDRAW;
-}
-
 static void mouseButtonUp(void *obj, AG_MouseButton button, int x, int y)
 {
 	KdxTitlebar *tb = static_cast<KdxTitlebar *>(obj);
@@ -153,14 +143,10 @@ static void mouseButtonUp(void *obj, AG_MouseButton button, int x, int y)
 		return;
 
 	AG_Window *win = windowOf(tb);
-	if (pressed == KdxTitlebar::CloseBox) {
+	if (pressed == KdxTitlebar::CloseBox)
 		AG_PostEvent(win, "window-close", nullptr);
-	} else if (win->flags & AG_WINDOW_MAXIMIZED) {
-		AG_WindowUnmaximize(win);
-		repaintDesktop(tb->wid.drv);
-	} else {
-		AG_WindowMaximize(win);
-	}
+	else
+		toggleZoom(win);
 }
 
 static AG_WidgetClass *titlebarClass;
