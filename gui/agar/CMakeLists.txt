@@ -29,9 +29,15 @@ target_link_libraries(agar INTERFACE ${AGAR_LIBS})
 
 add_executable(kdx-agar
 	src/app.cpp
+	src/chat_window.cpp
+	src/file_browser.cpp
 	src/headless.cpp
 	src/main.cpp
-	src/skin.cpp)
+	src/script.cpp
+	src/skin.cpp
+	src/toolbar.cpp
+	src/ui.cpp
+	src/user_list.cpp)
 target_include_directories(kdx-agar PRIVATE src)
 target_link_libraries(kdx-agar PRIVATE kdxcore agar)
 add_custom_command(TARGET kdx-agar POST_BUILD

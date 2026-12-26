@@ -7,4 +7,7 @@ struct Options {
 	std::string assets;
 	std::string shot;
 	int afterMs = 1500;
+	std::string script;
+	std::string shotDir = ".";
+	int bench = 0;
 };

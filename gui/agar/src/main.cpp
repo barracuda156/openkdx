@@ -9,7 +9,8 @@
 static void usage(FILE *to)
 {
 	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR]\n"
-	           "                [--shot FILE [--after MS]]\n", to);
+	           "                [--shot FILE | --bench FRAMES] [--after MS]\n"
+	           "                [--script browse|chat [--shot-dir DIR]]\n", to);
 }
 
 static bool parse(int argc, char *argv[], Options &o)
@@ -27,6 +28,12 @@ static bool parse(int argc, char *argv[], Options &o)
 			o.shot = value;
 		else if (arg == "--after")
 			o.afterMs = std::atoi(value);
+		else if (arg == "--script")
+			o.script = value;
+		else if (arg == "--shot-dir")
+			o.shotDir = value;
+		else if (arg == "--bench")
+			o.bench = std::atoi(value);
 		else
 			return false;
 	}
@@ -55,8 +62,7 @@ int main(int argc, char *argv[])
 	int status;
 	{
 		App app(options);
-		scheduleHeadless(app);
-		status = AG_EventLoop();
+		status = scheduleHeadless(app) ? AG_EventLoop() : 2;
 	}
 	AG_DestroyGraphics();
 	AG_Destroy();

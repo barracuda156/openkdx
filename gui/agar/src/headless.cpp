@@ -1,7 +1,9 @@
 #include "headless.hpp"
 
 #include "app.hpp"
+#include "script.hpp"
 
+#include <chrono>
 #include <cstdio>
 
 bool captureScreen(const std::string &path)
@@ -27,9 +29,47 @@ static Uint32 shotTick(AG_Timer *, AG_Event *event)
 	return 0;
 }
 
-void scheduleHeadless(App &app)
+// AG_WindowDrawQueued() paces frames and skips clean windows, so draw directly.
+static void drawFrame()
+{
+	AG_Driver *drv;
+	AG_Window *win;
+	AG_LockVFS(&agDrivers);
+	AGOBJECT_FOREACH_CHILD(drv, &agDrivers, ag_driver) {
+		AG_BeginRendering(drv);
+		AG_FOREACH_WINDOW(win, drv) {
+			AG_ObjectLock(win);
+			AG_WindowDraw(win);
+			AG_ObjectUnlock(win);
+		}
+		AG_EndRendering(drv);
+	}
+	AG_UnlockVFS(&agDrivers);
+}
+
+static Uint32 benchTick(AG_Timer *, AG_Event *event)
+{
+	using Clock = std::chrono::steady_clock;
+	const int frames = static_cast<const App *>(AG_PTR(1))->options().bench;
+	const Clock::time_point start = Clock::now();
+	for (int i = 0; i < frames; i++)
+		drawFrame();
+	const std::chrono::duration<double, std::milli> took = Clock::now() - start;
+	std::printf("%s: %d frames, %.2f ms per frame\n", agDriverOps->name, frames,
+	            took.count() / frames);
+	AG_Terminate(0);
+	return 0;
+}
+
+bool scheduleHeadless(App &app)
 {
 	const Options &o = app.options();
-	if (!o.shot.empty())
-		AG_AddTimerAuto(nullptr, static_cast<Uint32>(o.afterMs), shotTick, "%p", &app);
+	const Uint32 after = static_cast<Uint32>(o.afterMs);
+	if (!o.script.empty())
+		return startScript(app);
+	if (o.bench > 0)
+		AG_AddTimerAuto(nullptr, after, benchTick, "%p", &app);
+	else if (!o.shot.empty())
+		AG_AddTimerAuto(nullptr, after, shotTick, "%p", &app);
+	return true;
 }

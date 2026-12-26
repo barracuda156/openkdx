@@ -1,30 +1,70 @@
 #include "app.hpp"
 
-App::App(const Options &options) : options_(options)
+template <class... Fs> struct Overloaded : Fs... {
+	using Fs::operator()...;
+};
+template <class... Fs> Overloaded(Fs...) -> Overloaded<Fs...>;
+
+App::App(const Options &options)
+    : options_(options), client_(kdx::makeFakeClient()), toolbar(*this), files(*client_),
+      chat(*client_)
 {
-	window_ = AG_WindowNew(AG_WINDOW_MAIN);
-	AG_WindowSetCaptionS(window_, "KDX skin sample");
-	AG_Box *body = AG_BoxNewVert(window_, AG_BOX_EXPAND);
-	AG_SetPadding(body, "10");
+	sink_ = AG_AddEventSink(AG_SINK_READ, client_->notifyFd(), 0, onNotify, "%p", this);
+	if (sink_ == nullptr)
+		AG_FatalError(nullptr);
 
-	AG_LabelNewS(body, 0, "/downloads");
-	AG_Table *table = AG_TableNew(body, AG_TABLE_EXPAND);
-	AG_TableAddCol(table, "Name", "<XXXXXXXXXXXXXXXXXXXXXXXX>", nullptr);
-	AG_TableAddCol(table, "Size", "<XXXXXX>", nullptr);
-	AG_TableAddCol(table, "Modified", nullptr, nullptr);
-	AG_TableBegin(table);
-	for (int i = 0; i < 40; i++)
-		AG_TableAddRow(table, "> folder %d:%s:%s", i, "1.7K", "2012-10-03");
-	AG_TableEnd(table);
-	AG_TableSelectRow(table, 2);
+	for (AG_Window *w : {toolbar.window, users.window, chat.window, files.window})
+		AG_WindowShow(w);
+	toggleConnection();
+}
 
-	AG_Textbox *text = AG_TextboxNewS(body, AG_TEXTBOX_HFILL, nullptr);
-	AG_TextboxSetString(text, "Latin, \xc3\xa9\xc3\xbc\xc3\xb1\xc3\xb8, "
-	                          "\xd0\xbf\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82");
-	AG_Box *row = AG_BoxNewHoriz(body, AG_BOX_HFILL);
-	for (const char *s : {"Up", "Refresh", "Open", "Download"})
-		AG_WidgetFocus(AG_ButtonNewS(row, 0, s));
+App::~App()
+{
+	AG_DelEventSink(sink_);
+}
 
-	AG_WindowSetGeometry(window_, 40, 40, 520, 360);
-	AG_WindowShow(window_);
+int App::onNotify(AG_EventSink *, AG_Event *event)
+{
+	App *app = static_cast<App *>(AG_PTR(1));
+	kdx::Event e;
+	while (app->client_->poll(e))
+		app->apply(e);
+	return 0;
+}
+
+void App::toggleConnection()
+{
+	if (connected_)
+		client_->disconnect();
+	else
+		client_->connect("fake server");
+}
+
+void App::apply(const kdx::Event &event)
+{
+	std::visit(Overloaded{
+	               [this](const kdx::Connected &e) {
+		               connected_ = true;
+		               toolbar.setStatus("connected to " + e.server);
+		               files.openPath("/");
+	               },
+	               [this](const kdx::Disconnected &e) {
+		               connected_ = false;
+		               toolbar.setStatus("not connected");
+		               chat.addNotice("disconnected: " + e.reason);
+		               files.clear();
+	               },
+	               [this](const kdx::ChatLine &e) { chat.apply(e); },
+	               [this](const kdx::DirListing &e) { files.apply(e); },
+	               [this](const kdx::UserListChanged &e) { users.apply(e); },
+	               [this](const kdx::TransferProgress &e) {
+		               const int percent =
+		                   e.total > 0 ? static_cast<int>(100.0 * e.done / e.total) : 100;
+		               toolbar.setStatus(e.name + " " + std::to_string(percent) + "%");
+	               },
+	               [](const kdx::NewsGroupList &) {},
+	               [](const kdx::NewsMessageList &) {},
+	               [](const kdx::NewsBody &) {},
+	           },
+	           event);
 }
