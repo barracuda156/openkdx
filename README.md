@@ -44,6 +44,8 @@ Full notes: [docs/protocol.md](docs/protocol.md).
 | `tools/` | Reverse-engineering helpers (see below) |
 | `research/` | Scripts to run the original i386 binaries on a modern host |
 | `kdxproto/` | The reimplementation (Python reference library) |
+| `core/` | C++ client core without any GUI: events, client interface, a fake client for GUI work |
+| `gui/agar/` | `kdx-agar`, a prototype GUI on the Agar toolkit; see `docs/agar-gui/handover.md` |
 
 ### tools/
 

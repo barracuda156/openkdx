@@ -58,6 +58,7 @@ if(APPLE)
 	# Test tool for tools/run-headless.sh, never linked into the program.
 	add_library(cursorshim SHARED tools/cursorshim.c)
 	set_target_properties(cursorshim PROPERTIES PREFIX "" LINKER_LANGUAGE C)
-	target_compile_options(cursorshim PRIVATE -Wno-unused-parameter)
-	target_link_libraries(cursorshim PRIVATE agar)
+	target_compile_options(cursorshim PRIVATE ${AGAR_CFLAGS} -Wno-unused-parameter)
+	# SDL only: Agar here would load a second copy into the static build.
+	target_link_libraries(cursorshim PRIVATE "-L${AGAR_PREFIX}/lib" SDL2)
 endif()
