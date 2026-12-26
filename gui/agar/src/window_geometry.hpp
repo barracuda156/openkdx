@@ -4,6 +4,9 @@
 
 void setWindowGeometry(AG_Window *window, const AG_Rect &r);
 
+// Top left corner on the screen, for drivers with a window of their own each.
+void moveWindowTo(AG_Window *window, int x, int y);
+
 // The screen without the menu bar and the Dock, in window coordinates.
 AG_Rect usableScreen(AG_Window *window);
 

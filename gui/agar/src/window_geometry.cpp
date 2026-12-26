@@ -25,6 +25,22 @@ void setWindowGeometry(AG_Window *win, const AG_Rect &r)
 	repaintDesktop(AGWIDGET(win)->drv);
 }
 
+void moveWindowTo(AG_Window *win, int x, int y)
+{
+	const AG_Widget *w = AGWIDGET(win);
+	// A zero move must not reach Agar: only the system's move notification
+	// resets the coordinates that AG_WindowMove() changes.
+	if (x == w->x && y == w->y)
+		return;
+#ifdef __APPLE__
+	if (isCocoa(win)) {
+		KdxCocoaMoveTo(win, x, y);
+		return;
+	}
+#endif
+	AG_WindowMove(win, x - w->x, y - w->y);
+}
+
 AG_Rect usableScreen(AG_Window *win)
 {
 	AG_Rect r{};

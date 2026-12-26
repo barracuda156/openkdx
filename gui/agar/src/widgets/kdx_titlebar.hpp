@@ -12,7 +12,8 @@ struct KdxTitlebar {
 	Uint32 captionHash; // of the text the surface shows
 	Box pressed;
 	bool moving;
-	int grabX, grabY;
+	int grabX, grabY; // the pointer on the screen when the move began
+	int startX, startY; // the window then
 };
 
 void KdxTitlebarRegister();

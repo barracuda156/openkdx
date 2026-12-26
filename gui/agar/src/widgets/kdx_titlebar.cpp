@@ -51,7 +51,7 @@ static void init(void *obj)
 	tb->captionHash = 0;
 	tb->pressed = KdxTitlebar::NoBox;
 	tb->moving = false;
-	tb->grabX = tb->grabY = 0;
+	tb->grabX = tb->grabY = tb->startX = tb->startY = 0;
 	AG_SetEvent(tb, "font-changed", [](AG_Event *event) {
 		KdxTitlebar *self = static_cast<KdxTitlebar *>(AG_SELF());
 		if (self->caption != -1)
@@ -154,10 +154,14 @@ static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
 		return;
 	tb->pressed = boxAt(tb, x, y);
 	tb->moving = tb->pressed == KdxTitlebar::NoBox;
-	tb->grabX = x;
-	tb->grabY = y;
-	if (tb->moving && AGDRIVER_SINGLE(tb->wid.drv))
-		AG_WM_MoveBegin(windowOf(tb));
+	AG_Window *win = windowOf(tb);
+	if (tb->moving && AGDRIVER_SINGLE(tb->wid.drv)) {
+		AG_WM_MoveBegin(win);
+	} else if (tb->moving) {
+		pointerOnScreen(win, &tb->grabX, &tb->grabY);
+		tb->startX = AGWIDGET(win)->x;
+		tb->startY = AGWIDGET(win)->y;
+	}
 	AG_Redraw(tb);
 }
 
@@ -170,11 +174,10 @@ static void mouseMotion(void *obj, int, int, int, int)
 	KdxTitlebar *tb = static_cast<KdxTitlebar *>(obj);
 	if (!tb->moving || AGDRIVER_SINGLE(tb->wid.drv))
 		return;
-	// The window follows, so the pointer is back at the grab point next time. A
-	// zero move must not reach Agar: only the system's move notification resets
-	// the coordinates that AG_WindowMove() changes.
-	if (x != tb->grabX || y != tb->grabY)
-		AG_WindowMove(windowOf(tb), x - tb->grabX, y - tb->grabY);
+	AG_Window *win = windowOf(tb);
+	int x, y;
+	pointerOnScreen(win, &x, &y);
+	moveWindowTo(win, tb->startX + x - tb->grabX, tb->startY + y - tb->grabY);
 }
 
 static void mouseButtonUp(void *obj, AG_MouseButton button, int x, int y)

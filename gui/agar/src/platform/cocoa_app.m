@@ -137,6 +137,16 @@ KdxCocoaSetGeometry(AG_Window *win, const AG_Rect *r)
 	[pool release];
 }
 
+/* Agar follows through the window's move notification. */
+void
+KdxCocoaMoveTo(AG_Window *win, int x, int y)
+{
+	NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+	[NativeWindow(win) setFrameTopLeftPoint:NSMakePoint(x, FlipY(y))];
+	[pool release];
+}
+
 int
 KdxCocoaUsableScreen(AG_Window *win, AG_Rect *r)
 {
