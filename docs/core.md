@@ -113,8 +113,10 @@ has been checked.
 Both ends of a handshake prove that they hold a 1739-byte text from the
 original programs by quoting 20 bytes of it. Without it no login is possible.
 The build compiles it in from `core/data/story.bin`; another file can be named
-with `-DKDX_STORY_FILE=...`. Whether that file belongs in the repository is
-the owner's decision and has not been made: it is not committed.
+with `-DKDX_STORY_FILE=...`. The text is Haxial's and opens with a notice
+that forbids reproduction. It is in the repository by the owner's decision of
+2026-12-27: no client can log in without it, and Haxial Software no longer
+exists.
 
 ## Building
 
