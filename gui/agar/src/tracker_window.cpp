@@ -150,7 +150,10 @@ void TrackerWindow::groupSelected()
 	group_ = groupItems[row].name;
 	serverItems.clear();
 	KdxListSetRows(servers, {});
-	refresh();
+	if (link_ == Link::Connected)
+		client.listTrackerServers(group_);
+	else
+		refresh();
 }
 
 // Asks again for what is shown, over a new connection if the old one is gone.

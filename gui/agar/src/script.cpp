@@ -1800,6 +1800,8 @@ std::vector<Step> steps(App &app, const std::string &script)
 		kdx::ConnectOptions server;
 		if (listed == nullptr || !kdx::parseAddress(listed, server))
 			AG_FatalErrorV("KDX", "KDX_SCRIPT_SERVER is not HOST:PORT");
+		// The tracker may be far away: the scripts reach it through a tunnel.
+		constexpr Uint32 kTracker = 9000;
 		return {
 		    {"type-menu", [&app] { app.showConnect(); AG_WindowProcessQueued(); clickOn(app.connectWindow.type); }},
 		    {"tracker-chosen", [] { choose("Tracker"); }},
@@ -1809,7 +1811,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     type(address.c_str());
 			     key(AG_KEY_RETURN, '\r');
 		     },
-		     kLogin},
+		     kTracker},
 		    {"empty-group",
 		     [&app] {
 			     mustBeShown(app.tracker.window, true, "the tracker window");
@@ -1817,7 +1819,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 				     AG_FatalErrorV("KDX", "the tracker did not list its eight groups");
 			     clickRow(app.tracker.groups, 4);
 		     },
-		     1000},
+		     kTracker / 2},
 		    {"fed-servers",
 		     [&app, server] {
 			     kdx::TrackerServerList list;
@@ -1871,7 +1873,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     clickRow(app.addressBook.list, 1);
 			     clickRow(app.addressBook.list, 1);
 		     },
-		     kLogin},
+		     kTracker},
 		    {"nobody-there",
 		     [&app] {
 			     mustBeShown(app.tracker.window, true, "the tracker window from the bookmark");
