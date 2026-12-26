@@ -1,5 +1,6 @@
 #include "kdx_transfer_list.hpp"
 
+#include "kdx_draw.hpp"
 #include "kdx_icons.hpp"
 #include "kdx_text.hpp"
 
@@ -101,7 +102,7 @@ static void drawBlock(KdxTransferList *l, int index)
 	const bool selected = st.hasSelection && st.selectedId == b.item.id;
 	if (selected) {
 		const AG_Rect face = {r.x, r.y, r.w, r.h - 1};
-		AG_DrawRect(l, &face, &AG_WCOLOR(l, AG_SELECTION_COLOR));
+		KdxFill(l, face, &AG_WCOLOR(l, AG_SELECTION_COLOR));
 	}
 	const AG_Color text = AG_WCOLOR(l, selected ? AG_LOW_COLOR : AG_TEXT_COLOR);
 	const AG_Color failed = selected ? text : rgb(0xff, 0x80, 0x70);
@@ -113,25 +114,24 @@ static void drawBlock(KdxTransferList *l, int index)
 
 	y += st.lineHeight + kGap;
 	const AG_Rect trough = {r.x + kTextX, y, troughWidth(l), kProgressHeight};
-	AG_DrawRect(l, &trough, &AG_WCOLOR(l, AG_FG_COLOR));
+	KdxFill(l, trough, &AG_WCOLOR(l, AG_FG_COLOR));
 	const int filled = filledPixels(b.item, trough.w);
 	if (filled > 0) {
 		const AG_Rect fill = {trough.x + 1, trough.y + 1, filled, trough.h - 2};
 		const AG_Color stopped = rgb(0x6a, 0x6a, 0x6a);
-		AG_DrawRect(l, &fill,
-		            b.item.bar == KdxTransferItem::Bar::Stopped ? &stopped
-		                                                        : &AG_WCOLOR(l, AG_HIGH_COLOR));
+		KdxFill(l, fill,
+		        b.item.bar == KdxTransferItem::Bar::Stopped ? &stopped : &AG_WCOLOR(l, AG_HIGH_COLOR));
 	}
 
 	y += kProgressHeight + kGap;
 	drawLine(l, b.status, b.item.status, r.x + kTextX, y, width, b.item.failed ? failed : text);
-	AG_DrawLineH(l, r.x, r.x + r.w - 1, r.y + r.h - 1, &AG_WCOLOR(l, AG_LINE_COLOR));
+	KdxLineH(l, r.x, r.x + r.w - 1, r.y + r.h - 1, &AG_WCOLOR(l, AG_LINE_COLOR));
 }
 
 static void draw(void *obj)
 {
 	KdxTransferList *l = static_cast<KdxTransferList *>(obj);
-	AG_DrawRect(l, &l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
+	KdxFill(l, l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
 
 	const AG_Rect inside = {kFrame, kFrame, l->wid.w - 2 * kFrame - kBarWidth,
 	                        l->wid.h - 2 * kFrame};
@@ -145,9 +145,7 @@ static void draw(void *obj)
 	AG_PopBlendingMode(l);
 	AG_PopClipRect(l);
 
-	// Agar draws the right and bottom lines one pixel outside the rectangle.
-	const AG_Rect frame = {0, 0, l->wid.w - 1, l->wid.h - 1};
-	AG_DrawRectOutline(l, &frame, &AG_WCOLOR(l, AG_LINE_COLOR));
+	KdxFrame(l, l->wid.r, &AG_WCOLOR(l, AG_LINE_COLOR));
 	AG_WidgetDraw(l->bar);
 }
 

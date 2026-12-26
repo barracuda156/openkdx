@@ -1,5 +1,6 @@
 #include "kdx_status_line.hpp"
 
+#include "kdx_draw.hpp"
 #include "kdx_icons.hpp"
 #include "kdx_text.hpp"
 
@@ -40,7 +41,7 @@ static void draw(void *obj)
 {
 	KdxStatusLine *l = static_cast<KdxStatusLine *>(obj);
 	const KdxStatusLine::State &st = *l->state;
-	AG_DrawRect(l, &l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
+	KdxFill(l, l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
 	AG_PushBlendingMode(l, AG_ALPHA_SRC, AG_ALPHA_ONE_MINUS_SRC);
 	if (!st.text.empty()) {
 		blitText(l, l->state->shownText, st.text, kLeft);

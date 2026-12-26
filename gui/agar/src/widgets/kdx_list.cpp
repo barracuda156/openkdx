@@ -1,5 +1,6 @@
 #include "kdx_list.hpp"
 
+#include "kdx_draw.hpp"
 #include "kdx_text.hpp"
 
 #include <algorithm>
@@ -104,8 +105,8 @@ static void drawHeader(KdxList *l)
 {
 	const int bottom = kFrame + fontRowHeight(l);
 	const AG_Rect r = {kFrame, kFrame, l->wid.w - 2 * kFrame, fontRowHeight(l)};
-	AG_DrawRect(l, &r, &AG_WCOLOR(l, AG_FG_COLOR));
-	AG_DrawLineH(l, 0, l->wid.w - 1, bottom, &AG_WCOLOR(l, AG_LINE_COLOR));
+	KdxFill(l, r, &AG_WCOLOR(l, AG_FG_COLOR));
+	KdxLineH(l, 0, l->wid.w - 1, bottom, &AG_WCOLOR(l, AG_LINE_COLOR));
 	const KdxList::State &st = *l->state;
 	for (auto &c : l->state->columns) {
 		// The first title stands over the text, after the icons.
@@ -132,9 +133,8 @@ static void drawFrame(KdxList *l, const AG_Rect &r)
 	AG_ColorRGB_8(&black, 0, 0, 0);
 	AG_ColorRGB_8(&white, 255, 255, 255);
 	for (int inset = 0; inset < 3; inset++) {
-		// Agar draws the right and bottom lines one pixel outside the rectangle.
-		const AG_Rect f = {r.x + inset, r.y + inset, r.w - 1 - 2 * inset, r.h - 1 - 2 * inset};
-		AG_DrawRectOutline(l, &f, inset == 1 ? &white : &black);
+		const AG_Rect f = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
+		KdxFrame(l, f, inset == 1 ? &white : &black);
 	}
 }
 
@@ -150,9 +150,9 @@ static void drawRow(KdxList *l, int row)
 	const AG_Rect fill = {r.x, r.y, r.w, own ? r.h - 1 : r.h};
 	if (own) {
 		const AG_Color background = colorOf(look->background);
-		AG_DrawRect(l, &fill, &background);
+		KdxFill(l, fill, &background);
 	} else if (selected) {
-		AG_DrawRect(l, &r, &AG_WCOLOR(l, AG_SELECTION_COLOR));
+		KdxFill(l, r, &AG_WCOLOR(l, AG_SELECTION_COLOR));
 	}
 
 	const int icons = iconSpace(st);
@@ -191,7 +191,7 @@ static void drawRow(KdxList *l, int row)
 static void draw(void *obj)
 {
 	KdxList *l = static_cast<KdxList *>(obj);
-	AG_DrawRect(l, &l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
+	KdxFill(l, l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
 
 	AG_PushBlendingMode(l, AG_ALPHA_SRC, AG_ALPHA_ONE_MINUS_SRC);
 	if (l->state->header)
@@ -201,9 +201,7 @@ static void draw(void *obj)
 		drawRow(l, row);
 	AG_PopBlendingMode(l);
 
-	// Agar draws the right and bottom lines one pixel outside the rectangle.
-	const AG_Rect frame = {0, 0, l->wid.w - 1, l->wid.h - 1};
-	AG_DrawRectOutline(l, &frame, &AG_WCOLOR(l, AG_LINE_COLOR));
+	KdxFrame(l, l->wid.r, &AG_WCOLOR(l, AG_LINE_COLOR));
 	AG_WidgetDraw(l->bar);
 }
 

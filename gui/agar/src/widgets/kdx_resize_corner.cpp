@@ -1,6 +1,7 @@
 #include "kdx_resize_corner.hpp"
 
 #include "../window_geometry.hpp"
+#include "kdx_draw.hpp"
 
 #include <algorithm>
 
@@ -27,7 +28,7 @@ static void sizeRequest(void *, AG_SizeReq *r)
 static void draw(void *obj)
 {
 	KdxResizeCorner *c = static_cast<KdxResizeCorner *>(obj);
-	AG_DrawRect(c, &c->wid.r, &AG_WCOLOR(c, AG_BG_COLOR));
+	KdxFill(c, c->wid.r, &AG_WCOLOR(c, AG_BG_COLOR));
 	const int right = c->wid.w - 2, bottom = c->wid.h - 2;
 	for (int size : {2, 5, 8})
 		AG_DrawLine(c, right - size, bottom, right, bottom - size,

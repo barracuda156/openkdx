@@ -1,6 +1,7 @@
 #include "kdx_titlebar.hpp"
 
 #include "../window_geometry.hpp"
+#include "kdx_draw.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -79,8 +80,7 @@ static void drawGlyph(KdxTitlebar *tb, const AG_Rect &box, KdxTitlebar::Box whic
 	const int n = kGlyphSize, x0 = box.x + 2, y0 = box.y + 2;
 	const AG_Color *color = &AG_WCOLOR(tb, AG_TEXT_COLOR);
 	const auto fill = [&](int x, int y, int w, int h) {
-		const AG_Rect r = {x0 + x, y0 + y, w, h};
-		AG_DrawRect(tb, &r, color);
+		KdxFill(tb, x0 + x, y0 + y, w, h, color);
 	};
 	if (which == KdxTitlebar::ZoomBox) {
 		fill(n / 2 - 1, 0, 2, n);
@@ -119,9 +119,9 @@ static void draw(void *obj)
 	KdxTitlebar *tb = static_cast<KdxTitlebar *>(obj);
 	AG_Window *win = windowOf(tb);
 
-	AG_DrawRect(tb, &tb->wid.r,
-	            AG_WindowIsFocused(win) ? &AG_WCOLOR(tb, AG_FG_COLOR)
-	                                    : &AG_WCOLOR_DISABLED(tb, AG_FG_COLOR));
+	KdxFill(tb, tb->wid.r,
+	        AG_WindowIsFocused(win) ? &AG_WCOLOR(tb, AG_FG_COLOR)
+	                                : &AG_WCOLOR_DISABLED(tb, AG_FG_COLOR));
 	const Uint32 hash = hashOf(win->caption);
 	if (tb->caption != -1 && tb->captionHash != hash) {
 		AG_WidgetUnmapSurface(tb, tb->caption);
@@ -143,9 +143,8 @@ static void draw(void *obj)
 	drawBox(tb, KdxTitlebar::CloseBox);
 	if (canZoom(tb))
 		drawBox(tb, KdxTitlebar::ZoomBox);
-	// Agar draws the right and bottom lines one pixel outside the rectangle.
-	const AG_Rect outline = {0, 0, AGWIDGET(win)->w - 1, AGWIDGET(win)->h - 1};
-	AG_DrawRectOutline(win, &outline, &AG_WCOLOR(win, AG_LINE_COLOR));
+	const AG_Rect outline = {0, 0, AGWIDGET(win)->w, AGWIDGET(win)->h};
+	KdxFrame(win, outline, &AG_WCOLOR(win, AG_LINE_COLOR));
 }
 
 static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
@@ -163,7 +162,10 @@ static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
 }
 
 // Single-window drivers move the window themselves after AG_WM_MoveBegin().
-static void mouseMotion(void *obj, int x, int y, int, int)
+// The others get a place on the screen worked out from where the pointer is
+// now: a position inside the window is stale once the window has moved, and
+// several motion events can wait in the queue.
+static void mouseMotion(void *obj, int, int, int, int)
 {
 	KdxTitlebar *tb = static_cast<KdxTitlebar *>(obj);
 	if (!tb->moving || AGDRIVER_SINGLE(tb->wid.drv))

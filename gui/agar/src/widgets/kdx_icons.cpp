@@ -1,5 +1,7 @@
 #include "kdx_icons.hpp"
 
+#include "kdx_draw.hpp"
+
 static AG_Color rgb(Uint8 r, Uint8 g, Uint8 b)
 {
 	AG_Color c;
@@ -9,8 +11,7 @@ static AG_Color rgb(Uint8 r, Uint8 g, Uint8 b)
 
 static void fill(void *widget, int x, int y, int w, int h, const AG_Color &c)
 {
-	const AG_Rect r = {x, y, w, h};
-	AG_DrawRect(widget, &r, &c);
+	KdxFill(widget, x, y, w, h, &c);
 }
 
 // Rows of the arrow pointing down, without the outline: first column and width.

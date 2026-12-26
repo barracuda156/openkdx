@@ -1,5 +1,7 @@
 #include "kdx_text_pane.hpp"
 
+#include "kdx_draw.hpp"
+
 #include <algorithm>
 #include <vector>
 
@@ -154,7 +156,7 @@ static void draw(void *obj)
 {
 	KdxTextPane *t = static_cast<KdxTextPane *>(obj);
 	KdxTextPane::State &st = *t->state;
-	AG_DrawRect(t, &t->wid.r, &AG_WCOLOR(t, AG_BG_COLOR));
+	KdxFill(t, t->wid.r, &AG_WCOLOR(t, AG_BG_COLOR));
 
 	const AG_Rect inside = {kFrame, kFrame, t->wid.w - 2 * kFrame - kBarWidth,
 	                        t->wid.h - 2 * kFrame};
@@ -175,9 +177,7 @@ static void draw(void *obj)
 	AG_PopBlendingMode(t);
 	AG_PopClipRect(t);
 
-	// Agar draws the right and bottom lines one pixel outside the rectangle.
-	const AG_Rect frame = {0, 0, t->wid.w - 1, t->wid.h - 1};
-	AG_DrawRectOutline(t, &frame, &AG_WCOLOR(t, AG_LINE_COLOR));
+	KdxFrame(t, t->wid.r, &AG_WCOLOR(t, AG_LINE_COLOR));
 	AG_WidgetDraw(t->bar);
 }
 

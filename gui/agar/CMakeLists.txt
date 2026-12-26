@@ -51,6 +51,7 @@ add_executable(kdx-agar
 	src/ui.cpp
 	src/user_list.cpp
 	src/window_geometry.cpp
+	src/widgets/kdx_draw.cpp
 	src/widgets/kdx_icons.cpp
 	src/widgets/kdx_list.cpp
 	src/widgets/kdx_menu.cpp

@@ -1,6 +1,7 @@
 #include "kdx_menu.hpp"
 
 #include "../window_geometry.hpp"
+#include "kdx_draw.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -202,10 +203,10 @@ void choose(int item)
 
 void drawCheck(KdxMenu *m, int x, int y, const AG_Color *c)
 {
-	for (int d = 0; d < 2; d++) {
-		AG_DrawLine(m, x, y + 3 + d, x + 3, y + 6 + d, c);
-		AG_DrawLine(m, x + 3, y + 6 + d, x + 8, y + 1 + d, c);
-	}
+	for (int i = 0; i < 3; i++)
+		KdxFill(m, x + i, y + 3 + i, 1, 2, c);
+	for (int i = 0; i < 6; i++)
+		KdxFill(m, x + 3 + i, y + 6 - i, 1, 2, c);
 }
 
 void draw(void *obj)
@@ -213,20 +214,20 @@ void draw(void *obj)
 	KdxMenu *m = static_cast<KdxMenu *>(obj);
 	State &st = *m->st;
 	const int w = m->wid.w;
-	AG_DrawRect(m, &m->wid.r, &AG_WCOLOR(m, AG_BG_COLOR));
+	KdxFill(m, m->wid.r, &AG_WCOLOR(m, AG_BG_COLOR));
 	AG_PushBlendingMode(m, AG_ALPHA_SRC, AG_ALPHA_ONE_MINUS_SRC);
 	for (std::size_t i = 0; i < st.rows.size(); i++) {
 		const KdxMenuItem &item = st.items[i];
 		Row &r = st.rows[i];
 		if (item.label.empty()) {
 			const int y = r.y + r.h / 2 - 1, right = w - kFrame - 2;
-			AG_DrawLineH(m, kFrame + 1, right, y, &AG_WCOLOR(m, AG_LOW_COLOR));
-			AG_DrawLineH(m, kFrame + 1, right, y + 1, &AG_WCOLOR(m, AG_HIGH_COLOR));
+			KdxLineH(m, kFrame + 1, right, y, &AG_WCOLOR(m, AG_LOW_COLOR));
+			KdxLineH(m, kFrame + 1, right, y + 1, &AG_WCOLOR(m, AG_HIGH_COLOR));
 			continue;
 		}
 		if (static_cast<int>(i) == st.highlight) {
 			const AG_Rect bar = {kFrame, r.y, w - 2 * kFrame, r.h};
-			AG_DrawRect(m, &bar, &AG_WCOLOR(m, AG_SELECTION_COLOR));
+			KdxFill(m, bar, &AG_WCOLOR(m, AG_SELECTION_COLOR));
 		}
 		const AG_Color *color = item.enabled ? &AG_WCOLOR(m, AG_TEXT_COLOR)
 		                                     : &AG_WCOLOR_DISABLED(m, AG_TEXT_COLOR);
@@ -242,9 +243,7 @@ void draw(void *obj)
 			AG_WidgetBlitSurface(m, r.surface, st.textX, r.y + m->wid.spacingVert / 2);
 	}
 	AG_PopBlendingMode(m);
-	// Agar draws the right and bottom lines one pixel outside the rectangle.
-	const AG_Rect frame = {0, 0, w - 1, m->wid.h - 1};
-	AG_DrawRectOutline(m, &frame, &AG_WCOLOR(m, AG_LINE_COLOR));
+	KdxFrame(m, m->wid.r, &AG_WCOLOR(m, AG_LINE_COLOR));
 }
 
 void sizeRequest(void *obj, AG_SizeReq *r)

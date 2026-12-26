@@ -1,5 +1,6 @@
 #include "kdx_popup_button.hpp"
 
+#include "kdx_draw.hpp"
 #include "kdx_text.hpp"
 
 constexpr int kArrowWidth = 9;
@@ -31,13 +32,12 @@ static void draw(void *obj)
 	AG_DrawBoxRaised(b, &b->wid.r, &AG_WCOLOR(b, AG_FG_COLOR));
 
 	const int divider = w - arrowBox(b);
-	AG_DrawLineV(b, divider, 2, h - 3, &AG_WCOLOR(b, AG_LOW_COLOR));
-	AG_DrawLineV(b, divider + 1, 2, h - 3, &AG_WCOLOR(b, AG_HIGH_COLOR));
+	KdxLineV(b, divider, 2, h - 3, &AG_WCOLOR(b, AG_LOW_COLOR));
+	KdxLineV(b, divider + 1, 2, h - 3, &AG_WCOLOR(b, AG_HIGH_COLOR));
 	const int left = divider + 1 + (w - divider - 1 - kArrowWidth) / 2;
 	const int top = (h - (kArrowWidth + 1) / 2) / 2;
 	for (int i = 0; 2 * i < kArrowWidth; i++)
-		AG_DrawLineH(b, left + i, left + kArrowWidth - 1 - i, top + i,
-		             &AG_WCOLOR(b, AG_TEXT_COLOR));
+		KdxLineH(b, left + i, left + kArrowWidth - 1 - i, top + i, &AG_WCOLOR(b, AG_TEXT_COLOR));
 
 	const int width = divider - b->wid.paddingLeft - b->wid.paddingRight;
 	if (st.surface != -1 && st.fittedTo != width)
