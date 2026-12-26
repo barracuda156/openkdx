@@ -56,6 +56,8 @@ void set(Bookmark &b, const std::string &key, const std::string &value)
 		b.login = unescape(value);
 	else if (key == "password")
 		b.password = unescape(value);
+	else if (key == "type")
+		b.tracker = value == "tracker";
 	else if (key == "connects")
 		b.connects = static_cast<std::uint32_t>(
 		    std::min<unsigned long long>(std::strtoull(value.c_str(), nullptr, 10), 0xFFFFFFFFu));
@@ -79,6 +81,7 @@ bool makeFolders(const std::string &file)
 bool connectOptions(const Bookmark &bookmark, const std::string &name, ConnectOptions &options)
 {
 	ConnectOptions o;
+	o.tracker = bookmark.tracker;
 	if (!parseAddress(bookmark.address, o))
 		return false;
 	if (!bookmark.login.empty())
@@ -154,6 +157,8 @@ bool AddressBook::save(std::string &error) const
 		text += "\naddress=" + escape(b.address);
 		text += "\nlogin=" + escape(b.login);
 		text += "\npassword=" + escape(b.password);
+		if (b.tracker)
+			text += "\ntype=tracker";
 		text += "\nconnects=" + std::to_string(b.connects);
 		text += "\nlast=" + std::to_string(static_cast<long long>(b.lastConnect));
 		text += '\n';

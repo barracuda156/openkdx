@@ -182,7 +182,8 @@ static Bookmark make(const std::string &name, const std::string &address, const 
 static bool same(const Bookmark &a, const Bookmark &b)
 {
 	return a.name == b.name && a.address == b.address && a.login == b.login &&
-	       a.password == b.password && a.connects == b.connects && a.lastConnect == b.lastConnect;
+	       a.password == b.password && a.connects == b.connects &&
+	       a.lastConnect == b.lastConnect && a.tracker == b.tracker;
 }
 
 static bool sameItems(const std::vector<Bookmark> &a, const std::vector<Bookmark> &b)
@@ -210,6 +211,8 @@ static std::vector<Bookmark> sample()
 	v.push_back(make("My Server Name", "1.2.3.4:10701", "alice", "secret", 1, 1700000000));
 	v.push_back(make("Caf\xc3\xa9 \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e \xf0\x9f\x98\x80", "[::1]:10701",
 	                 "b\xc3\xb6\x62", "p\xc3\xa4ss", 4294967295u, 4102444800LL));
+	v.push_back(make("A Tracker", "tracker.example.org", "", "", 3, 1700000001));
+	v.back().tracker = true;
 	v.push_back(make("#not a comment", "host", "#login", "#pass", 2, 3));
 	v.push_back(make("[bookmark]", "[bookmark]", "[bookmark]", "[bookmark]", 3, 4));
 	v.push_back(make("a=b=c", "h=1", "l=2", "p=3=4=", 4, 5));
@@ -435,7 +438,13 @@ static void options()
 	o = marked();
 	CHECK(connectOptions(b, "", o));
 	CHECK(o.host == "::1" && o.port == kDefaultPort);
-	CHECK(o.login == "alice" && o.password == "pw" && o.name.empty());
+	CHECK(o.login == "alice" && o.password == "pw" && o.name.empty() && !o.tracker);
+
+	b.tracker = true;
+	b.address = "tracker.example.org";
+	o = marked();
+	CHECK(connectOptions(b, "", o));
+	CHECK(o.tracker && o.host == "tracker.example.org" && o.port == kTrackerPort);
 
 	o = marked();
 	b.address = "host:0";

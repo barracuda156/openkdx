@@ -8,7 +8,7 @@
 
 namespace kdx {
 
-// A server somebody wants to find again.
+// A server or a tracker somebody wants to find again.
 struct Bookmark {
 	std::string name;
 	std::string address; // as typed: host, host:port or [v6 address]:port
@@ -16,6 +16,7 @@ struct Bookmark {
 	std::string password;
 	std::uint32_t connects = 0;   // times a login there succeeded
 	std::int64_t lastConnect = 0; // Unix time of the last one, 0 for never
+	bool tracker = false;         // a tracker: no login, and another usual port
 };
 
 // What connect() needs for a bookmark. name is the name to show to other
