@@ -1,22 +1,7 @@
 #include "file_browser.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <ctime>
-
-static std::string formatSize(std::uint64_t bytes)
-{
-	static const char units[] = "BKMGTPE";
-	double value = static_cast<double>(bytes);
-	int unit = 0;
-	while (value >= 1024 && units[unit + 1] != '\0') {
-		value /= 1024;
-		unit++;
-	}
-	char buf[32];
-	std::snprintf(buf, sizeof(buf), unit == 0 ? "%.0f%c" : "%.1f%c", value, units[unit]);
-	return buf;
-}
 
 static std::string formatTime(std::int64_t unixTime)
 {

@@ -7,7 +7,7 @@ template <class... Fs> Overloaded(Fs...) -> Overloaded<Fs...>;
 
 App::App(const Options &options)
     : options_(options), client_(kdx::makeFakeClient()), toolbar(*this), files(*client_),
-      chat(*client_)
+      chat(*client_), news(*client_)
 {
 	sink_ = AG_AddEventSink(AG_SINK_READ, client_->notifyFd(), 0, onNotify, "%p", this);
 	if (sink_ == nullptr)
@@ -47,24 +47,25 @@ void App::apply(const kdx::Event &event)
 		               connected_ = true;
 		               toolbar.setStatus("connected to " + e.server);
 		               files.openPath(options_.path);
+		               news.refresh();
 	               },
 	               [this](const kdx::Disconnected &e) {
 		               connected_ = false;
 		               toolbar.setStatus("not connected");
 		               chat.addNotice("disconnected: " + e.reason);
 		               files.clear();
+		               news.clear();
 	               },
 	               [this](const kdx::ChatLine &e) { chat.apply(e); },
 	               [this](const kdx::DirListing &e) { files.apply(e); },
 	               [this](const kdx::UserListChanged &e) { users.apply(e); },
 	               [this](const kdx::TransferProgress &e) {
-		               const int percent =
-		                   e.total > 0 ? static_cast<int>(100.0 * e.done / e.total) : 100;
-		               toolbar.setStatus(e.name + " " + std::to_string(percent) + "%");
+		               transfers.apply(e);
+		               toolbar.setStatus(e.name + " " + std::to_string(transfers.percent) + "%");
 	               },
-	               [](const kdx::NewsGroupList &) {},
-	               [](const kdx::NewsMessageList &) {},
-	               [](const kdx::NewsBody &) {},
+	               [this](const kdx::NewsGroupList &e) { news.apply(e); },
+	               [this](const kdx::NewsMessageList &e) { news.apply(e); },
+	               [this](const kdx::NewsBody &e) { news.apply(e); },
 	           },
 	           event);
 }

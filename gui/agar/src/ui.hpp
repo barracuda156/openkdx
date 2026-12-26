@@ -2,6 +2,7 @@
 
 #include "agar.hpp"
 
+#include <cstdint>
 #include <string>
 
 template <class T> T classOf(void (T::*)());
@@ -35,6 +36,12 @@ void setLabel(AG_Label *label, const std::string &text);
 
 // Agar's built-in textbox buffer is fixed at a few dozen bytes.
 AG_Textbox *makeTextbox(void *parent, Uint flags);
+
+// Framed, read-only and word-wrapped. Takes the free space.
+AG_Textbox *makeTextView(AG_Box *parent);
+void setTextView(AG_Textbox *view, const std::string &text);
+
+std::string formatSize(std::uint64_t bytes);
 
 // Text from a peer, without the control characters Agar would interpret.
 std::string printable(std::string text);

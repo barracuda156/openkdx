@@ -10,10 +10,7 @@ ChatWindow::ChatWindow(kdx::Client &c) : client(c)
 	auto [win, body] = makeWindow("Public Chat");
 	window = win;
 
-	AG_Box *frame = AG_BoxNewVert(body, AG_BOX_EXPAND | AG_BOX_SHADING);
-	AG_SetPadding(frame, "1");
-	log = makeTextbox(frame, AG_TEXTBOX_EXPAND | AG_TEXTBOX_MULTILINE | AG_TEXTBOX_WORDWRAP |
-	                             AG_TEXTBOX_READONLY);
+	log = makeTextView(body);
 
 	AG_Box *row = makeButtonRow(body);
 	input = makeTextbox(row, AG_TEXTBOX_HFILL);
@@ -41,19 +38,17 @@ void ChatWindow::addNotice(const std::string &text)
 
 void ChatWindow::addLine(const std::string &text)
 {
-	lines_.push_back(printable(text));
+	lines_.push_back(text);
 	if (lines_.size() > kMaxLines)
 		lines_.pop_front();
 
 	std::string all;
 	for (const std::string &l : lines_)
-		all += l + "\n";
-	// The last word of the buffer only wraps when a space follows it.
-	all.back() = ' ';
+		all += (all.empty() ? "" : "\n") + l;
 
 	const AG_Editable *ed = log->ed;
 	const bool atBottom = ed->y + ed->yVis >= ed->yMax;
-	AG_TextboxSetString(log, all.c_str());
+	setTextView(log, all);
 	if (atBottom)
 		AG_TextboxSetCursorPos(log, -1);
 }

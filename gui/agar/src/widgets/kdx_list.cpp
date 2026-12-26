@@ -7,6 +7,7 @@ constexpr int kFrame = 1;
 constexpr int kBarWidth = 14;
 constexpr int kTextInset = 3;
 constexpr int kWheelRows = 3;
+constexpr int kPreferredRows = 7;
 
 struct KdxList::State {
 	struct Column {
@@ -113,7 +114,7 @@ static void drawHeader(KdxList *l)
 	AG_DrawLineH(l, 0, l->wid.w - 1, bottom, &AG_WCOLOR(l, AG_LINE_COLOR));
 	for (auto &c : l->state->columns) {
 		if (c.surface == -1)
-			c.surface = renderText(l, c.title, c.w - kTextInset,
+			c.surface = renderText(l, c.title, c.w - 2 * kTextInset,
 			                       &AG_WCOLOR(l, AG_TEXT_COLOR));
 		if (c.surface != -1)
 			AG_WidgetBlitSurface(l, c.surface, c.x + kTextInset, kFrame + 2);
@@ -138,7 +139,7 @@ static void drawRow(KdxList *l, int row)
 		const std::size_t cells = std::min(st.columns.size(), st.rows[row].size());
 		for (std::size_t i = 0; i < cells; i++)
 			cached.surfaces[i] = renderText(l, st.rows[row][i],
-			                                st.columns[i].w - kTextInset, color);
+			                                st.columns[i].w - 2 * kTextInset, color);
 	}
 	for (std::size_t i = 0; i < cached.surfaces.size(); i++)
 		if (cached.surfaces[i] != -1)
@@ -188,7 +189,7 @@ static void sizeRequest(void *obj, AG_SizeReq *r)
 	r->w = 2 * kFrame + kBarWidth;
 	for (const auto &c : l->state->columns)
 		r->w += c.width > 0 ? c.width : 40;
-	r->h = 2 * kFrame + 4 * rowHeight;
+	r->h = 2 * kFrame + 1 + (1 + kPreferredRows) * rowHeight;
 }
 
 static int sizeAllocate(void *obj, const AG_SizeAlloc *a)

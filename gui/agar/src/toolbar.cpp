@@ -18,10 +18,10 @@ Toolbar::Toolbar(App &app)
 	    {"Connect...", call<&App::toggleConnection>},
 	    {"Address Book", nullptr},
 	    {"Messages", nullptr},
-	    {"File Transfers", nullptr},
+	    {"File Transfers", call<&App::showTransfers>},
 	    {"File Browser", call<&App::showFileBrowser>},
 	    {"Chat", call<&App::showChat>},
-	    {"News", nullptr},
+	    {"News", call<&App::showNews>},
 	    {"User List", call<&App::showUserList>},
 	    {"Exit", call<&App::quit>},
 	};

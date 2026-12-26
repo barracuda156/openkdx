@@ -2,8 +2,10 @@
 
 #include "chat_window.hpp"
 #include "file_browser.hpp"
+#include "news_window.hpp"
 #include "options.hpp"
 #include "toolbar.hpp"
+#include "transfers_window.hpp"
 #include "user_list.hpp"
 
 #include <kdx/client.hpp>
@@ -22,6 +24,8 @@ public:
 	void toggleConnection();
 	void showFileBrowser() { showAndFocus(files.window); }
 	void showChat() { showAndFocus(chat.window); }
+	void showNews() { showAndFocus(news.window); }
+	void showTransfers() { showAndFocus(transfers.window); }
 	void showUserList() { showAndFocus(users.window); }
 	void quit() { AG_Terminate(0); }
 
@@ -39,4 +43,6 @@ public:
 	FileBrowser files;
 	ChatWindow chat;
 	UserList users;
+	NewsWindow news;
+	TransfersWindow transfers;
 };

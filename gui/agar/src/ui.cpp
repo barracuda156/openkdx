@@ -3,6 +3,8 @@
 #include "widgets/kdx_list.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
+#include <cstdio>
+
 void registerWidgets()
 {
 	KdxListRegister();
@@ -73,6 +75,34 @@ AG_Textbox *makeTextbox(void *parent, Uint flags)
 	AG_Textbox *tb = AG_TextboxNewS(parent, flags, nullptr);
 	AG_TextboxBindText(tb, AG_TextNew(0));
 	return tb;
+}
+
+AG_Textbox *makeTextView(AG_Box *parent)
+{
+	AG_Box *frame = AG_BoxNewVert(parent, AG_BOX_EXPAND | AG_BOX_SHADING);
+	AG_SetPadding(frame, "1");
+	return makeTextbox(frame, AG_TEXTBOX_EXPAND | AG_TEXTBOX_MULTILINE | AG_TEXTBOX_WORDWRAP |
+	                              AG_TEXTBOX_READONLY);
+}
+
+void setTextView(AG_Textbox *view, const std::string &text)
+{
+	// Agar wraps the last word only when a space follows it.
+	AG_TextboxSetString(view, (printable(text) + " ").c_str());
+}
+
+std::string formatSize(std::uint64_t bytes)
+{
+	static const char units[] = "BKMGTPE";
+	double value = static_cast<double>(bytes);
+	int unit = 0;
+	while (value >= 1024 && units[unit + 1] != '\0') {
+		value /= 1024;
+		unit++;
+	}
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), unit == 0 ? "%.0f%c" : "%.1f%c", value, units[unit]);
+	return buf;
 }
 
 std::string printable(std::string text)

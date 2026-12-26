@@ -33,9 +33,11 @@ add_executable(kdx-agar
 	src/file_browser.cpp
 	src/headless.cpp
 	src/main.cpp
+	src/news_window.cpp
 	src/script.cpp
 	src/skin.cpp
 	src/toolbar.cpp
+	src/transfers_window.cpp
 	src/ui.cpp
 	src/user_list.cpp
 	src/widgets/kdx_list.cpp

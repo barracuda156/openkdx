@@ -14,7 +14,7 @@ static void usage(FILE *to)
 {
 	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR] [--path REMOTE_DIR]\n"
 	           "                [--shot FILE | --bench FRAMES] [--after MS]\n"
-	           "                [--script browse|chat|windows|list [--shot-dir DIR]]\n", to);
+	           "                [--script NAME [--shot-dir DIR]]\n", to);
 }
 
 static bool parse(int argc, char *argv[], Options &o)

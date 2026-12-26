@@ -129,10 +129,10 @@ void press(AG_Window *window, const char *label)
 	clickOn(b);
 }
 
-void clickRow(FileBrowser &f, int row)
+void clickRow(KdxList *list, int row)
 {
-	const AG_Rect r = KdxListRowRect(f.list, row);
-	clickAt(f.list, r.x + 40, r.y + r.h / 2);
+	const AG_Rect r = KdxListRowRect(list, row);
+	clickAt(list, r.x + 40, r.y + r.h / 2);
 }
 
 struct Step {
@@ -147,11 +147,11 @@ std::vector<Step> steps(App &app, const std::string &script)
 	if (script == "browse")
 		return {
 		    {"start", [] {}},
-		    {"select", [&f] { clickRow(f, 7); }},
+		    {"select", [&f] { clickRow(f.list, 7); }},
 		    {"open-button", [&f] { press(f.window, "Open"); }},
-		    {"double-click", [&f] { clickRow(f, 1); clickRow(f, 1); }},
+		    {"double-click", [&f] { clickRow(f.list, 1); clickRow(f.list, 1); }},
 		    {"up", [&f] { press(f.window, "Up"); }},
-		    {"download", [&f] { clickRow(f, 3); press(f.window, "Download"); }, 1500},
+		    {"download", [&f] { clickRow(f.list, 3); press(f.window, "Download"); }, 1500},
 		    {"refresh", [&f] { press(f.window, "Refresh"); }},
 		    {"up-to-root", [&f] { press(f.window, "Up"); }},
 		};
@@ -160,7 +160,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"start", [] {}},
 		    {"wheel-down",
 		     [&f] {
-			     clickRow(f, 2);
+			     clickRow(f.list, 2);
 			     for (int i = 0; i < 4; i++)
 				     button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_WHEELDOWN);
 		     }},
@@ -175,7 +175,30 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     dragBy(0, 100);
 		     }},
 		    {"root", [&f] { f.openPath("/"); }},
-		    {"return-opens", [&f] { clickRow(f, 7); key(AG_KEY_RETURN, '\r'); }},
+		    {"return-opens", [&f] { clickRow(f.list, 7); key(AG_KEY_RETURN, '\r'); }},
+		};
+	if (script == "news")
+		return {
+		    {"open", [&app] { press(app.toolbar.window, "News"); }},
+		    {"message", [&app] { clickRow(app.news.messageList, 0); }},
+		    {"other-group", [&app] { clickRow(app.news.groupList, 1); }},
+		    {"key-in-messages",
+		     [&app] {
+			     clickRow(app.news.messageList, 0);
+			     key(AG_KEY_DOWN);
+		     }},
+		};
+	if (script == "transfers")
+		return {
+		    {"open", [&app] { press(app.toolbar.window, "File Transfers"); }},
+		    {"running",
+		     [&f] {
+			     clickRow(f.list, 0);
+			     key(AG_KEY_END);
+			     press(f.window, "Download");
+		     },
+		     1500},
+		    {"finished", [] {}, 9000},
 		};
 	if (script == "chat")
 		return {

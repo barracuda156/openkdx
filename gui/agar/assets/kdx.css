@@ -139,7 +139,7 @@ AG_Pane {
 AG_ProgressBar {
 	font-size: 10pt;
 	padding: 1;
-	color: #9c1f14;
+	selection-color: #9c1f14;
 	background-color: #000;
 	high-color: #111;
 	low-color: #8f8f8f;
