@@ -61,6 +61,7 @@ add_executable(kdx-agar
 	src/widgets/kdx_resize_corner.cpp
 	src/widgets/kdx_status_line.cpp
 	src/widgets/kdx_text.cpp
+	src/widgets/kdx_text_input.cpp
 	src/widgets/kdx_text_pane.cpp
 	src/widgets/kdx_titlebar.cpp
 	src/widgets/kdx_transfer_list.cpp)

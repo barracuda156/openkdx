@@ -18,8 +18,9 @@ MessagesWindow::MessagesWindow(App &a, kdx::Client &c) : app(a), client(c)
 
 	AG_Box *right = AG_BoxNewVert(panes, AG_BOX_EXPAND);
 	log = makeTextView(right);
-	input = makeTextbox(right, AG_TEXTBOX_HFILL);
-	onReturn<&MessagesWindow::send>(input, this);
+	AG_ObjectSetNameS(log, "chat-log"); // see kdx.css
+	input = KdxTextInputNew(right, 2);
+	AG_SetEvent(input, "input-return", call<&MessagesWindow::send>, "%p", this);
 
 	placeWindow(window, 470, 560, 560, 300);
 }
@@ -101,8 +102,8 @@ void MessagesWindow::selectedByUser()
 
 void MessagesWindow::send()
 {
-	const std::string text = textOf(input);
-	if (current_ == -1 || text.empty())
+	const std::string text = KdxTextInputText(input);
+	if (current_ == -1 || text.find_first_not_of(' ') == std::string::npos)
 		return;
 	if (!app.connected()) {
 		addLine(current_, "* not sent: not connected *");
@@ -110,7 +111,7 @@ void MessagesWindow::send()
 	}
 	client.sendPrivateMessage(conversations_[current_].userId, text);
 	addLine(current_, "You: " + text);
-	AG_TextboxClearString(input);
+	KdxTextInputSetText(input, "");
 }
 
 void MessagesWindow::addLine(int index, const std::string &line)

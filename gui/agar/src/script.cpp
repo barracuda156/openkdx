@@ -3,6 +3,7 @@
 #include "app.hpp"
 #include "headless.hpp"
 #include "widgets/kdx_menu.hpp"
+#include "widgets/kdx_text_input.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
 #include <SDL.h>
@@ -490,6 +491,674 @@ struct Step {
 // A login to the test server takes about a second on the G5.
 constexpr Uint32 kLogin = 3000;
 
+// The input script: a KdxTextInput in a window of its own, a label with what
+// the last Return carried, and a textbox to copy to and from.
+struct InputScene {
+	AG_Window *window = nullptr;
+	KdxTextInput *input = nullptr;
+	AG_Label *label = nullptr;
+	AG_Textbox *textbox = nullptr;
+	std::string returned;
+	int returns = 0;
+	int layouts = 0, renders = 0; // as inputRemember() found them
+	int number = 0, x = 0;        // whatever a later step compares with
+};
+
+void inputCheck(bool ok, const std::string &what)
+{
+	if (ok)
+		return;
+	std::fprintf(stderr, "input: %s\n", what.c_str());
+	std::fflush(stderr);
+	AG_FatalErrorF("input: %s", what.c_str());
+}
+
+int inputLength(const std::string &utf8)
+{
+	int n = 0;
+	for (const char c : utf8)
+		n += (static_cast<unsigned char>(c) & 0xc0) != 0x80;
+	return n;
+}
+
+// The text, the caret, the selection, and the caret's line in view unless the
+// step scrolled it away.
+void inputExpect(const InputScene &s, const char *step, const std::string &text, int caret,
+                 int from, int to, bool shown = true)
+{
+	const std::string got = KdxTextInputText(s.input);
+	const int at = KdxTextInputCaret(s.input);
+	int a = 0, b = 0;
+	KdxTextInputSelection(s.input, &a, &b);
+	const std::string where = std::string(step) + ": ";
+	inputCheck(got == text, where + "text \"" + got + "\", expected \"" + text + "\"");
+	inputCheck(at == caret,
+	           where + "caret " + std::to_string(at) + ", expected " + std::to_string(caret));
+	inputCheck(a == from && b == to, where + "selection " + std::to_string(a) + "-" +
+	                                     std::to_string(b) + ", expected " +
+	                                     std::to_string(from) + "-" + std::to_string(to));
+	const AG_Rect r = KdxTextInputCaretRect(s.input);
+	inputCheck(!shown || (r.y >= 0 && r.y + r.h <= AGWIDGET(s.input)->h),
+	           where + "the caret's line is not shown");
+	std::printf("input %s: caret %d, selection %d-%d, %d lines from %d, %s, \"%s\"\n", step, at,
+	            a, b, s.input->lineCount, s.input->offset,
+	            s.input->barShown ? "scrollbar" : "no scrollbar",
+	            got.size() > 200 ? (got.substr(0, 60) + "...").c_str() : got.c_str());
+	std::fflush(stdout);
+}
+
+// The line the caret is drawn on.
+int inputCaretLine(const InputScene &s)
+{
+	const AG_Rect caret = KdxTextInputCaretRect(s.input);
+	for (int line = 0; line < s.input->lineCount; line++)
+		if (KdxTextInputCharRect(s.input, KdxTextInputLineStart(s.input, line)).y == caret.y)
+			return line;
+	return -1;
+}
+
+void inputExpectLine(const InputScene &s, const char *step, int line)
+{
+	const int got = inputCaretLine(s);
+	inputCheck(got == line, std::string(step) + ": caret on line " + std::to_string(got) +
+	                            ", expected " + std::to_string(line));
+}
+
+// The caret's x against s.x, within one character.
+void inputExpectColumn(const InputScene &s, const char *step)
+{
+	const int dx = KdxTextInputCaretRect(s.input).x - s.x;
+	inputCheck(std::abs(dx) <= KdxTextInputCharRect(s.input, 0).w,
+	           std::string(step) + ": caret moved sideways by " + std::to_string(dx));
+}
+
+void inputRemember(InputScene &s)
+{
+	KdxTextInputCounts(s.input, &s.layouts, &s.renders);
+}
+
+// Layouts and rendered lines since inputRemember(); -1 is not checked.
+void inputExpectCounts(const InputScene &s, const char *step, int layouts, int renders)
+{
+	int l = 0, r = 0;
+	KdxTextInputCounts(s.input, &l, &r);
+	l -= s.layouts;
+	r -= s.renders;
+	std::printf("input %s: %d layouts, %d lines rendered\n", step, l, r);
+	std::fflush(stdout);
+	inputCheck(layouts < 0 || l == layouts, std::string(step) + ": " + std::to_string(l) +
+	                                            " layouts, expected " + std::to_string(layouts));
+	inputCheck(renders < 0 || r == renders, std::string(step) + ": " + std::to_string(r) +
+	                                            " lines rendered, expected " +
+	                                            std::to_string(renders));
+}
+
+void inputWith(AG_KeySym mod, AG_KeySym sym, Uint32 ch = 0)
+{
+	modifier(AG_DRIVER_KEY_DOWN, mod);
+	key(sym, ch);
+	modifier(AG_DRIVER_KEY_UP, mod);
+}
+
+// The modifier of AG_Editable's clipboard keys.
+#ifdef __APPLE__
+constexpr AG_KeySym inputCommandKey = AG_KEY_LMETA;
+#else
+constexpr AG_KeySym inputCommandKey = AG_KEY_LCTRL;
+#endif
+
+void inputCommand(AG_KeySym sym)
+{
+	inputWith(inputCommandKey, sym, static_cast<Uint32>(sym));
+}
+
+void inputKeys(AG_KeySym sym, int times, bool shift = false)
+{
+	for (int i = 0; i < times; i++) {
+		if (shift)
+			inputWith(AG_KEY_LSHIFT, sym);
+		else
+			key(sym);
+	}
+}
+
+// Characters outside ASCII come without a key symbol, as Cocoa sends them.
+void inputType(const std::string &utf8)
+{
+	for (std::size_t i = 0; i < utf8.size();) {
+		const unsigned char b = static_cast<unsigned char>(utf8[i]);
+		const int more = b < 0x80 ? 0 : b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
+		Uint32 c = more == 0 ? b : b & (0x3f >> more);
+		for (int k = 1; k <= more; k++)
+			c = c << 6 | (static_cast<unsigned char>(utf8[i + k]) & 0x3f);
+		i += 1 + more;
+		key(c < 0x80 ? static_cast<AG_KeySym>(c) : AG_KEY_NONE, c);
+	}
+}
+
+void inputKeyEvent(enum ag_driver_event_type type, AG_KeySym sym, Uint32 ch)
+{
+	AG_DriverEvent e{};
+	e.type = type;
+	e.key.ks = sym;
+	e.key.ucs = ch;
+	dispatch(e);
+}
+
+// Just right of the character's left edge.
+void inputClickChar(const InputScene &s, int index, bool shift = false)
+{
+	const AG_Rect r = KdxTextInputCharRect(s.input, index);
+	if (shift)
+		modifier(AG_DRIVER_KEY_DOWN, AG_KEY_LSHIFT);
+	clickAt(s.input, r.x + 1, r.y + r.h / 2);
+	if (shift)
+		modifier(AG_DRIVER_KEY_UP, AG_KEY_LSHIFT);
+}
+
+void inputPointAtChar(const InputScene &s, int index, int *x, int *y)
+{
+	const AG_Rect r = KdxTextInputCharRect(s.input, index);
+	*x = s.input->wid.rView.x1 + r.x + 1;
+	*y = s.input->wid.rView.y1 + r.y + r.h / 2;
+}
+
+void inputResize(const InputScene &s, int dx)
+{
+	const AG_Rect2 &r = AGWIDGET(s.window)->rView;
+	moveTo(r.x2 - 3, r.y2 - 3);
+	dragBy(dx, 0);
+}
+
+// The run of letters and digits, of other ASCII or of spaces around index, as
+// a double click selects it.
+void inputWordAround(const std::string &ascii, int index, int *from, int *to)
+{
+	const auto kind = [](char c) {
+		if (c == ' ')
+			return 0;
+		const bool word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		                  (c >= '0' && c <= '9') || c == '_';
+		return word ? 2 : 1;
+	};
+	const int n = static_cast<int>(ascii.size()), k = kind(ascii[index]);
+	for (*from = index; *from > 0 && kind(ascii[*from - 1]) == k;)
+		--*from;
+	for (*to = index + 1; *to < n && kind(ascii[*to]) == k;)
+		++*to;
+}
+
+std::string inputShort(const std::string &text)
+{
+	std::size_t end = 0;
+	for (int chars = 0; end < text.size(); end++)
+		if ((static_cast<unsigned char>(text[end]) & 0xc0) != 0x80 && chars++ == 32)
+			break;
+	return end < text.size() ? text.substr(0, end) + "..." : text;
+}
+
+void inputOpen(InputScene &s)
+{
+	auto [window, body] = makeWindow("Input");
+	s.window = window;
+	s.input = KdxTextInputNew(body, 3);
+	s.label = makeFormLabel(body, "No Return yet");
+	s.textbox = makeTextbox(body, AG_TEXTBOX_HFILL);
+	AG_SetEvent(s.input, "input-return", [](AG_Event *event) {
+		InputScene *scene = static_cast<InputScene *>(AG_PTR(1));
+		scene->returned = KdxTextInputText(scene->input);
+		scene->returns++;
+		setLabel(scene->label, "Return: " + inputShort(scene->returned));
+		KdxTextInputSetText(scene->input, "");
+	}, "%p", &s);
+	placeWindow(window, 420, 160, 346, -1);
+	showAndFocus(window);
+}
+
+std::vector<Step> inputSteps()
+{
+	InputScene *s = new InputScene;
+	const std::string sentence = "The quick brown fox jumps over the lazy dog, then it runs across "
+	                             "the wide green field to the old mill";
+	const std::string full = sentence + ".";
+	const std::string more = " It rests there until the evening, when the stars come out.";
+	const std::string alphabet = "abcdefghijklmnopqrstuvwxyz";
+	const std::string word = alphabet + alphabet + alphabet;
+	const std::string cyrillic =
+	    "Съешь же ещё этих мягких французских булок, да выпей же чаю. Ёлка!";
+	const auto n = [](const std::string &text) { return inputLength(text); };
+	const auto lineStart = [s](int line) { return KdxTextInputLineStart(s->input, line); };
+	return {
+	    {"opened", [s] { inputOpen(*s); }},
+	    {"click-focuses",
+	     [s] {
+		     clickOn(s->input);
+		     inputExpect(*s, "click-focuses", "", 0, 0, 0);
+		     inputCheck(AG_WidgetIsFocused(s->input) && s->input->lineCount == 1 &&
+		                    !s->input->barShown,
+		                "click-focuses: not focused, or lines or a scrollbar in an empty field");
+	     }},
+	    {"three-lines",
+	     [s, sentence, n, lineStart] {
+		     inputRemember(*s);
+		     inputType(sentence);
+		     inputExpect(*s, "three-lines", sentence, n(sentence), n(sentence), n(sentence));
+		     inputCheck(s->input->lineCount == 3 && !s->input->barShown && s->input->offset == 0,
+		                "three-lines: not three lines without a scrollbar");
+		     for (int line = 1; line < 3; line++)
+			     inputCheck(sentence[lineStart(line) - 1] == ' ',
+			                "three-lines: a line not broken at a space");
+		     inputExpectCounts(*s, "three-lines", n(sentence), -1);
+	     }},
+	    {"one-key-one-render",
+	     [s, full, n] {
+		     inputExpectCounts(*s, "three-lines drawn", -1, 3);
+		     inputRemember(*s);
+		     key(static_cast<AG_KeySym>('.'), '.');
+		     inputExpect(*s, "one-key-one-render", full, n(full), n(full), n(full));
+		     inputCheck(s->input->lineCount == 3, "one-key-one-render: the line count changed");
+	     }},
+	    {"more-than-rows",
+	     [s, full, more, n] {
+		     inputExpectCounts(*s, "one-key-one-render drawn", 1, 1);
+		     inputRemember(*s);
+		     inputType(more);
+		     const std::string text = full + more;
+		     inputExpect(*s, "more-than-rows", text, n(text), n(text), n(text));
+		     inputCheck(s->input->lineCount > 3 && s->input->barShown &&
+		                    s->input->offset == s->input->lineCount - s->input->visibleLines,
+		                "more-than-rows: no scrollbar or not scrolled to the end");
+		     // Twice for the key that brought the scrollbar.
+		     inputExpectCounts(*s, "more-than-rows", n(more) + 1, -1);
+	     }},
+	    {"wheel-up",
+	     [s, full, more, n] {
+		     const AG_Rect2 &r = s->input->wid.rView;
+		     moveTo(r.x1 + 40, r.y1 + 20);
+		     s->number = s->input->offset;
+		     button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_WHEELUP);
+		     const std::string text = full + more;
+		     inputExpect(*s, "wheel-up", text, n(text), n(text), n(text), false);
+		     inputCheck(s->input->offset == std::max(0, s->number - 3),
+		                "wheel-up: did not scroll up by three lines");
+	     }},
+	    {"right-shows-caret",
+	     [s, full, more, n] {
+		     key(AG_KEY_RIGHT);
+		     const std::string text = full + more;
+		     inputExpect(*s, "right-shows-caret", text, n(text), n(text), n(text));
+		     inputCheck(s->input->offset == s->input->lineCount - s->input->visibleLines,
+		                "right-shows-caret: not scrolled back to the caret");
+	     }},
+	    {"scrollbar-arrow",
+	     [s, full, more, n] {
+		     const AG_Rect2 &r = s->input->bar->wid.rView;
+		     s->number = s->input->offset;
+		     moveTo(r.x1 + 7, r.y1 + 7);
+		     click();
+		     const std::string text = full + more;
+		     inputExpect(*s, "scrollbar-arrow", text, n(text), n(text), n(text), false);
+		     inputCheck(s->input->offset == s->number - 1,
+		                "scrollbar-arrow: did not scroll up by one line");
+	     }},
+	    {"word-too-wide",
+	     [s, word, n, lineStart] {
+		     inputCommand(AG_KEY_A);
+		     key(AG_KEY_BACKSPACE);
+		     inputExpect(*s, "emptied", "", 0, 0, 0);
+		     const std::string text = word + " and short words after it";
+		     inputType(text);
+		     inputExpect(*s, "word-too-wide", text, n(text), n(text), n(text));
+		     const int start = lineStart(1);
+		     inputCheck(s->input->lineCount >= 2 && start < n(word) && text[start - 1] != ' ',
+		                "word-too-wide: the word is not broken at the edge");
+	     }},
+	    {"cyrillic",
+	     [s, cyrillic, n] {
+		     inputCommand(AG_KEY_A);
+		     inputType(cyrillic);
+		     inputExpect(*s, "cyrillic", cyrillic, n(cyrillic), n(cyrillic), n(cyrillic));
+	     }},
+	    {"set-text",
+	     [s, full, n] {
+		     KdxTextInputSetText(s->input, "The quick brown fox\r\njumps over\tthe lazy dog, "
+		                                   "then it runs across the wide green field to the "
+		                                   "old mill.");
+		     inputExpect(*s, "set-text", full, n(full), n(full), n(full));
+		     inputCheck(s->input->lineCount == 3, "set-text: not three lines");
+	     }},
+	    {"left",
+	     [s, full, n] {
+		     inputKeys(AG_KEY_LEFT, 3);
+		     inputExpect(*s, "left", full, n(full) - 3, n(full) - 3, n(full) - 3);
+		     inputExpectLine(*s, "left", 2);
+		     s->x = KdxTextInputCaretRect(s->input).x;
+	     }},
+	    {"up",
+	     [s, full, lineStart] {
+		     key(AG_KEY_UP);
+		     const int caret = KdxTextInputCaret(s->input);
+		     inputExpect(*s, "up", full, caret, caret, caret);
+		     inputExpectLine(*s, "up", 1);
+		     inputCheck(caret >= lineStart(1) && caret <= lineStart(2), "up: not in line 1");
+		     inputExpectColumn(*s, "up");
+	     }},
+	    {"up-again",
+	     [s, full] {
+		     key(AG_KEY_UP);
+		     const int caret = KdxTextInputCaret(s->input);
+		     inputExpect(*s, "up-again", full, caret, caret, caret);
+		     inputExpectLine(*s, "up-again", 0);
+		     inputExpectColumn(*s, "up-again");
+	     }},
+	    {"up-in-first-line",
+	     [s, full] {
+		     key(AG_KEY_UP);
+		     inputExpect(*s, "up-in-first-line", full, 0, 0, 0);
+	     }},
+	    {"end",
+	     [s, full, lineStart] {
+		     key(AG_KEY_END);
+		     const int end = lineStart(1);
+		     inputExpect(*s, "end", full, end, end, end);
+		     inputExpectLine(*s, "end", 0);
+		     inputCheck(KdxTextInputCaretRect(s->input).x >
+		                    KdxTextInputCharRect(s->input, end - 1).x,
+		                "end: the caret is not after the line's last character");
+	     }},
+	    {"down",
+	     [s, full, lineStart] {
+		     key(AG_KEY_DOWN);
+		     const int caret = KdxTextInputCaret(s->input);
+		     inputExpect(*s, "down", full, caret, caret, caret);
+		     inputExpectLine(*s, "down", 1);
+		     inputCheck(caret >= lineStart(1) && caret <= lineStart(2), "down: not in line 1");
+	     }},
+	    {"home",
+	     [s, full, lineStart] {
+		     key(AG_KEY_HOME);
+		     const int start = lineStart(1);
+		     inputExpect(*s, "home", full, start, start, start);
+		     inputExpectLine(*s, "home", 1);
+	     }},
+	    {"right",
+	     [s, full, lineStart] {
+		     inputKeys(AG_KEY_RIGHT, 2);
+		     const int caret = lineStart(1) + 2;
+		     inputExpect(*s, "right", full, caret, caret, caret);
+		     s->x = KdxTextInputCaretRect(s->input).x;
+	     }},
+	    {"down-to-last-line",
+	     [s, full, lineStart] {
+		     key(AG_KEY_DOWN);
+		     const int caret = KdxTextInputCaret(s->input);
+		     inputExpect(*s, "down-to-last-line", full, caret, caret, caret);
+		     inputExpectLine(*s, "down-to-last-line", 2);
+		     inputCheck(caret >= lineStart(2), "down-to-last-line: not in line 2");
+		     inputExpectColumn(*s, "down-to-last-line");
+	     }},
+	    {"down-in-last-line",
+	     [s, full, n] {
+		     key(AG_KEY_DOWN);
+		     inputExpect(*s, "down-in-last-line", full, n(full), n(full), n(full));
+	     }},
+	    {"right-at-end",
+	     [s, full, n] {
+		     inputRemember(*s);
+		     key(AG_KEY_RIGHT);
+		     inputExpect(*s, "right-at-end", full, n(full), n(full), n(full));
+		     inputExpectCounts(*s, "right-at-end", 0, -1);
+	     }},
+	    {"shift-left",
+	     [s, full, n] {
+		     inputExpectCounts(*s, "caret moves drawn", 0, 0);
+		     inputKeys(AG_KEY_LEFT, 4, true);
+		     inputExpect(*s, "shift-left", full, n(full) - 4, n(full) - 4, n(full));
+	     }},
+	    {"shift-up",
+	     [s, full, n] {
+		     inputWith(AG_KEY_LSHIFT, AG_KEY_UP);
+		     const int caret = KdxTextInputCaret(s->input);
+		     inputExpect(*s, "shift-up", full, caret, caret, n(full));
+		     inputExpectLine(*s, "shift-up", 1);
+	     }},
+	    {"shift-home",
+	     [s, full, n, lineStart] {
+		     inputWith(AG_KEY_LSHIFT, AG_KEY_HOME);
+		     inputExpect(*s, "shift-home", full, lineStart(1), lineStart(1), n(full));
+	     }},
+	    {"left-collapses",
+	     [s, full, lineStart] {
+		     key(AG_KEY_LEFT);
+		     const int start = lineStart(1);
+		     inputExpect(*s, "left-collapses", full, start, start, start);
+	     }},
+	    {"shift-end",
+	     [s, full, lineStart] {
+		     inputWith(AG_KEY_LSHIFT, AG_KEY_END);
+		     inputExpect(*s, "shift-end", full, lineStart(2), lineStart(1), lineStart(2));
+		     inputExpectLine(*s, "shift-end", 1);
+	     }},
+	    {"click-places",
+	     [s, full] {
+		     inputClickChar(*s, 10);
+		     inputExpect(*s, "click-places", full, 10, 10, 10);
+	     }},
+	    {"drag-selects",
+	     [s, full, lineStart] {
+		     const int to = lineStart(1) + 6;
+		     int x1, y1, x2, y2;
+		     inputPointAtChar(*s, 4, &x1, &y1);
+		     inputPointAtChar(*s, to, &x2, &y2);
+		     moveTo(x1, y1);
+		     dragBy(x2 - x1, y2 - y1);
+		     inputExpect(*s, "drag-selects", full, to, 4, to);
+	     }},
+	    {"double-click-word",
+	     [s, full, lineStart] {
+		     const int at = lineStart(1) + 1;
+		     int from, to;
+		     inputWordAround(full, at, &from, &to);
+		     inputClickChar(*s, at);
+		     inputClickChar(*s, at);
+		     inputExpect(*s, "double-click-word", full, to, from, to);
+		     s->number = to;
+	     }},
+	    {"shift-click-extends",
+	     [s, full] {
+		     inputClickChar(*s, 2, true);
+		     inputExpect(*s, "shift-click-extends", full, 2, 2, s->number);
+	     }},
+	    {"select-all",
+	     [s, full, n] {
+		     inputCommand(AG_KEY_A);
+		     inputExpect(*s, "select-all", full, n(full), 0, n(full));
+	     }},
+	    {"copied-to-textbox",
+	     [s, full] {
+		     inputCommand(AG_KEY_C);
+		     clickOn(s->textbox);
+		     inputCommand(AG_KEY_A);
+		     inputCommand(AG_KEY_V);
+		     inputCheck(textOf(s->textbox) == full,
+		                "copied-to-textbox: the textbox has \"" + textOf(s->textbox) + "\"");
+		     inputCheck(!AG_WidgetIsFocused(s->input),
+		                "copied-to-textbox: the input has the focus");
+	     }},
+	    {"copied-from-textbox",
+	     [s] {
+		     const std::string text = "pasted from the textbox";
+		     inputCommand(AG_KEY_A);
+		     inputType(text);
+		     inputCommand(AG_KEY_A);
+		     inputCommand(AG_KEY_C);
+		     clickOn(s->input);
+		     inputCommand(AG_KEY_A);
+		     inputCommand(AG_KEY_V);
+		     inputExpect(*s, "copied-from-textbox", text, 23, 23, 23);
+	     }},
+	    {"cut-word",
+	     [s] {
+		     inputClickChar(*s, 2);
+		     inputClickChar(*s, 2);
+		     inputExpect(*s, "word-selected", "pasted from the textbox", 6, 0, 6);
+		     inputCommand(AG_KEY_X);
+		     inputExpect(*s, "cut-word", " from the textbox", 0, 0, 0);
+	     }},
+	    {"paste-at-end",
+	     [s] {
+		     key(AG_KEY_END);
+		     inputCommand(AG_KEY_V);
+		     inputExpect(*s, "paste-at-end", " from the textboxpasted", 23, 23, 23);
+	     }},
+	    // Command through SDL and our renaming of the key, handled after this step.
+	    {"paste-through-sdl", [] { command(SDL_SCANCODE_V); }},
+	    {"backspace-at-end",
+	     [s] {
+		     inputExpect(*s, "paste-through-sdl", " from the textboxpastedpasted", 29, 29, 29);
+		     key(AG_KEY_BACKSPACE);
+		     inputExpect(*s, "backspace-at-end", " from the textboxpastedpaste", 28, 28, 28);
+	     }},
+	    {"delete-at-end",
+	     [s] {
+		     key(AG_KEY_DELETE);
+		     inputExpect(*s, "delete-at-end", " from the textboxpastedpaste", 28, 28, 28);
+	     }},
+	    {"backspace-at-start",
+	     [s] {
+		     key(AG_KEY_HOME);
+		     key(AG_KEY_BACKSPACE);
+		     inputExpect(*s, "backspace-at-start", " from the textboxpastedpaste", 0, 0, 0);
+	     }},
+	    {"delete-at-start",
+	     [s] {
+		     key(AG_KEY_DELETE);
+		     inputExpect(*s, "delete-at-start", "from the textboxpastedpaste", 0, 0, 0);
+	     }},
+	    {"type-over-selection",
+	     [s] {
+		     inputKeys(AG_KEY_RIGHT, 5);
+		     inputKeys(AG_KEY_RIGHT, 3, true);
+		     inputExpect(*s, "the-selected", "from the textboxpastedpaste", 8, 5, 8);
+		     inputType("a");
+		     inputExpect(*s, "type-over-selection", "from a textboxpastedpaste", 6, 6, 6);
+	     }},
+	    {"narrower",
+	     [s, full, n] {
+		     KdxTextInputSetText(s->input, full);
+		     s->number = s->input->lineCount;
+		     s->x = s->input->wid.w;
+		     inputResize(*s, -90);
+		     inputExpect(*s, "narrower", full, n(full), n(full), n(full));
+		     inputCheck(s->input->wid.w < s->x && s->input->lineCount > s->number,
+		                "narrower: " + std::to_string(s->input->wid.w) + " pixels, " +
+		                    std::to_string(s->input->lineCount) + " lines");
+		     s->number = s->input->lineCount;
+		     s->x = s->input->wid.w;
+	     }},
+	    {"wider",
+	     [s, full, n] {
+		     inputResize(*s, 250);
+		     inputExpect(*s, "wider", full, n(full), n(full), n(full));
+		     inputCheck(s->input->wid.w > s->x && s->input->lineCount < s->number &&
+		                    s->input->barShown == (s->input->lineCount > s->input->visibleLines),
+		                "wider: " + std::to_string(s->input->wid.w) + " pixels, " +
+		                    std::to_string(s->input->lineCount) + " lines");
+	     }},
+	    {"return-posts",
+	     [s, full] {
+		     clickOn(s->input);
+		     key(AG_KEY_RETURN, '\r');
+		     inputCheck(s->returns == 1 && s->returned == full,
+		                "return-posts: \"" + s->returned + "\", " + std::to_string(s->returns));
+		     inputExpect(*s, "return-posts", "", 0, 0, 0);
+	     }},
+	    {"keypad-enter",
+	     [s] {
+		     inputType("second message");
+		     key(AG_KEY_KP_ENTER, '\r');
+		     inputCheck(s->returns == 2 && s->returned == "second message",
+		                "keypad-enter: \"" + s->returned + "\", " + std::to_string(s->returns));
+		     inputExpect(*s, "keypad-enter", "", 0, 0, 0);
+	     }},
+	    {"command-return-ignored",
+	     [s] {
+		     inputType("x");
+		     inputWith(inputCommandKey, AG_KEY_RETURN, '\r');
+		     inputCheck(s->returns == 2, "command-return-ignored: reported");
+		     inputExpect(*s, "command-return-ignored", "x", 1, 1, 1);
+	     }},
+	    {"tab-escape-ignored",
+	     [s] {
+		     key(AG_KEY_TAB, '\t');
+		     key(AG_KEY_ESCAPE, 0x1b);
+		     inputExpect(*s, "tab-escape-ignored", "x", 1, 1, 1);
+		     inputCheck(s->window->visible, "tab-escape-ignored: the window closed");
+	     }},
+	    {"focus-textbox",
+	     [s] {
+		     clickOn(s->textbox);
+		     inputCheck(!AG_WidgetIsFocused(s->input), "focus-textbox: the input has the focus");
+		     inputExpect(*s, "focus-textbox", "x", 1, 1, 1);
+	     }},
+	    {"focus-back",
+	     [s] {
+		     clickOn(s->input);
+		     inputCheck(AG_WidgetIsFocused(s->input), "focus-back: the input has no focus");
+		     inputExpect(*s, "focus-back", "x", 1, 1, 1);
+	     }},
+	    {"repeat-held", [] { inputKeyEvent(AG_DRIVER_KEY_DOWN, AG_KEY_Z, 'z'); }, 800},
+	    {"repeat-released",
+	     [s] {
+		     s->number = inputLength(KdxTextInputText(s->input));
+		     inputKeyEvent(AG_DRIVER_KEY_UP, AG_KEY_Z, 'z');
+		     std::printf("input repeat-released: %d characters\n", s->number);
+		     std::fflush(stdout);
+		     inputCheck(s->number >= 4, "repeat-released: the key did not repeat");
+	     }},
+	    {"repeat-stopped",
+	     [s] {
+		     const int now = inputLength(KdxTextInputText(s->input));
+		     inputCheck(now == s->number, "repeat-stopped: still repeating, " +
+		                                      std::to_string(now) + " characters");
+	     }},
+	    {"thousands",
+	     [s, full] {
+		     std::string text;
+		     while (text.size() < 3000)
+			     text += full + " ";
+		     text.resize(3000);
+		     KdxTextInputSetText(s->input, text);
+		     inputExpect(*s, "thousands-set", text, 3000, 3000, 3000);
+		     inputKeys(AG_KEY_UP, s->input->lineCount / 2);
+		     const int caret = KdxTextInputCaret(s->input);
+		     inputRemember(*s);
+		     const Uint32 start = AG_GetTicks();
+		     inputType(std::string(40, 'k'));
+		     const Uint32 took = AG_GetTicks() - start;
+		     std::printf("input thousands: 40 keys in %u ms in %d lines\n",
+		                 static_cast<unsigned>(took), s->input->lineCount);
+		     inputExpect(*s, "thousands", text.substr(0, caret) + std::string(40, 'k') +
+		                                      text.substr(caret),
+		                 caret + 40, caret + 40, caret + 40);
+		     inputExpectCounts(*s, "thousands", 40, -1);
+	     }},
+	    {"thousands-drawn",
+	     [s] {
+		     int layouts = 0, renders = 0;
+		     KdxTextInputCounts(s->input, &layouts, &renders);
+		     inputExpectCounts(*s, "thousands drawn", 40, -1);
+		     inputCheck(renders - s->renders <= s->input->visibleLines,
+		                "thousands-drawn: lines out of view were rendered");
+	     }},
+	    {"closed",
+	     [s] {
+		     clickBox(s->window, KdxTitlebar::CloseBox);
+		     inputCheck(!s->window->visible, "closed: still visible");
+	     }},
+	};
+}
+
 std::vector<Step> steps(App &app, const std::string &script)
 {
 	FileBrowser &f = app.files;
@@ -646,7 +1315,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 		     }},
 		    {"double-click-downloads",
 		     [&app, &f] {
-			     AG_TextboxClearString(app.chat.input);
+			     KdxTextInputSetText(app.chat.input, "");
 			     app.showTransfers();
 			     app.showFileBrowser();
 			     clickEntry(f, "readme.txt");
@@ -871,13 +1540,13 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"start", [&app] { app.showChat(); }, kLogin},
 		    {"type", [&app] { clickOn(app.chat.input); type("hello there"); }},
 		    {"return-sends", [] { key(AG_KEY_RETURN, '\r'); }, 1000},
-		    {"send-button",
+		    {"long-line-wraps",
 		     [&app] {
 			     clickOn(app.chat.input);
-			     type("sent with the button");
-			     press(app.chat.window, "Send");
-		     },
-		     1000},
+			     type("Well, I am still checking if an open-source client is compatible "
+			          "with the old proprietary one");
+		     }},
+		    {"long-line-sent", [] { key(AG_KEY_RETURN, '\r'); }, 1000},
 		    {"disconnect", [toolbar] { disconnectByMenu(toolbar); }, 1000},
 		    {"send-offline",
 		     [&app] {
@@ -1263,12 +1932,12 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     app.editCopy();
 			     key(AG_KEY_END);
 			     app.editPaste();
-			     mustBeText(textOf(app.chat.input), "one twoone two", "Select All, Copy, Paste");
+			     mustBeText(KdxTextInputText(app.chat.input), "one twoone two", "Select All, Copy, Paste");
 			     app.editSelectAll();
 			     app.editCut();
-			     mustBeText(textOf(app.chat.input), "", "Select All, Cut");
+			     mustBeText(KdxTextInputText(app.chat.input), "", "Select All, Cut");
 			     app.editPaste();
-			     mustBeText(textOf(app.chat.input), "one twoone two", "Paste after Cut");
+			     mustBeText(KdxTextInputText(app.chat.input), "one twoone two", "Paste after Cut");
 		     }},
 		};
 	if (script == "quit")
@@ -1277,6 +1946,8 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"command-q", [] { command(SDL_SCANCODE_Q); }},
 		    {"still-running", [] {}},
 		};
+	if (script == "input")
+		return inputSteps();
 	if (script == "windows")
 		return {
 		    {"start", [] {}},

@@ -283,3 +283,22 @@ KdxTextPane {
 	line-color: #000;
 	text-color: #0f0;
 }
+/* The text of the chat and of a private conversation, in the same face. */
+AG_Box > "chat-log" {
+	font-family: dejavu-sans-mono;
+	font-weight: bold;
+	font-size: 11pt;
+	text-color: #0f0;
+}
+/* The chat input, as the pane. line-color#focused is the frame and the caret
+ * while it has the keyboard. */
+KdxTextInput {
+	font-family: dejavu-sans-mono;
+	font-weight: bold;
+	font-size: 11pt;
+	background-color: #000;
+	line-color: #000;
+	line-color#focused: #9c1f14;
+	selection-color: #9c1f14;
+	text-color: #0f0;
+}

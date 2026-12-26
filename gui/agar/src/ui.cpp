@@ -3,6 +3,7 @@
 #include "widgets/kdx_list.hpp"
 #include "widgets/kdx_menu.hpp"
 #include "widgets/kdx_resize_corner.hpp"
+#include "widgets/kdx_text_input.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
 #include <algorithm>
@@ -16,6 +17,7 @@ void registerWidgets()
 	KdxListRegister();
 	KdxMenuRegister();
 	KdxResizeCornerRegister();
+	KdxTextInputRegister();
 	KdxTitlebarRegister();
 }
 

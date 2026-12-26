@@ -2,6 +2,7 @@
 
 #include "ui.hpp"
 #include "user_list.hpp"
+#include "widgets/kdx_text_input.hpp"
 
 #include <kdx/client.hpp>
 
@@ -24,7 +25,7 @@ struct ChatWindow {
 	kdx::Client &client;
 	AG_Window *window;
 	AG_Textbox *log;
-	AG_Textbox *input;
+	KdxTextInput *input;
 	std::optional<UserRows> users;
 
 private:

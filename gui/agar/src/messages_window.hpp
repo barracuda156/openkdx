@@ -2,6 +2,7 @@
 
 #include "ui.hpp"
 #include "widgets/kdx_list.hpp"
+#include "widgets/kdx_text_input.hpp"
 
 #include <kdx/client.hpp>
 
@@ -32,7 +33,7 @@ struct MessagesWindow {
 	AG_Window *window;
 	KdxList *list;
 	AG_Textbox *log;
-	AG_Textbox *input;
+	KdxTextInput *input;
 
 private:
 	struct Conversation {

@@ -1,11 +1,10 @@
 #include "chat_window.hpp"
 
-#include <cstdlib>
-
 // AG_Editable lays out its whole text on every draw.
 constexpr std::size_t kMaxLines = 500;
 
 constexpr int kUsersWidth = 170;
+constexpr int kInputRows = 3;
 
 ChatWindow::ChatWindow(App &app, kdx::Client &c) : client(c)
 {
@@ -16,10 +15,9 @@ ChatWindow::ChatWindow(App &app, kdx::Client &c) : client(c)
 	AG_Box *left = AG_BoxNewVert(panes, AG_BOX_EXPAND);
 	log = makeTextView(left);
 
-	AG_Box *row = makeButtonRow(left);
-	input = makeTextbox(row, AG_TEXTBOX_HFILL);
-	AG_SetEvent(input, "textbox-return", call<&ChatWindow::send>, "%p", this);
-	makeButton(row, "Send", call<&ChatWindow::send>, this);
+	AG_ObjectSetNameS(log, "chat-log"); // see kdx.css
+	input = KdxTextInputNew(left, kInputRows);
+	AG_SetEvent(input, "input-return", call<&ChatWindow::send>, "%p", this);
 
 	AG_Box *right = AG_BoxNewVert(panes, AG_BOX_VFILL);
 	AG_BoxSizeHint(right, kUsersWidth, -1);
@@ -65,10 +63,9 @@ void ChatWindow::addLine(const std::string &text)
 
 void ChatWindow::send()
 {
-	char *text = AG_TextboxDupString(input);
-	if (text != nullptr && text[0] != '\0') {
-		client.sendChat(text);
-		AG_TextboxClearString(input);
-	}
-	std::free(text);
+	const std::string text = KdxTextInputText(input);
+	if (text.find_first_not_of(' ') == std::string::npos)
+		return;
+	client.sendChat(text);
+	KdxTextInputSetText(input, "");
 }

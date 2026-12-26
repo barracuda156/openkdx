@@ -37,6 +37,7 @@ want() {
 
 want windows && run windows
 want clipboard && run clipboard
+want input && run input
 want quit && run quit
 want shortcuts && run shortcuts
 want connect && run connect --script-address $addr
