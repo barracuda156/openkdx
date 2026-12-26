@@ -18,9 +18,11 @@ Written 2026-12-26.
 | Create folder, rename, move, move to trash, alias, file and folder info | done |
 | News: groups, message list, read, post | done |
 | Keeping an idle connection alive (a ping every two minutes) | done |
+| Trackers: the groups of a tracker and the servers of a group | done |
 | Chat rooms other than the public one, topics, invitations | not started |
 | File search | not started |
-| Accounts and other administration, trackers, voice, client-to-client links | not started |
+| Accounts and other administration, voice, client-to-client links | not started |
+| Listing a server of our own on a tracker | not started; only a server needs it |
 | Server | not started; the tests hold a small one |
 
 ## The interface
@@ -67,6 +69,18 @@ Things a caller should know:
   the target's size that can be downloaded, or a folder that can be opened.
 - `User::icon` holds 32 rows of 32 pixels, or nothing when the user has no
   icon or it cannot be read.
+- A tracker is reached with the same `Client`: `ConnectOptions::tracker`
+  makes the connection one to a tracker, where there is no login and only
+  `listTrackerGroups()` and `listTrackerServers()` mean anything. They are
+  answered by a `TrackerGroupList` and a `TrackerServerList`, each with an
+  error text when it failed. `Connected`, `Greeting` (a tracker may have a
+  welcome text too) and `Disconnected` come as for a server; `ServerInfo` and
+  the user list do not. A program that shows a tracker beside a server makes
+  a second `Client` for it. The usual port is `kTrackerPort`, 10800, which
+  `parseAddress()` takes when `tracker` is set and the text names none.
+- What a tracker lists is whatever the tracker says. A name, a description
+  and above all an address and a port are to be treated as text from a
+  stranger: shown, and dialled only when the user asks.
 
 ## Layout
 
@@ -121,10 +135,13 @@ nothing but `libSystem`.
   check the code against the vector files of kadex in `core/tests/data`, which
   come from an implementation that was verified against the original
   programs.
+- `test_tracker` checks the tracker messages against records built from
+  kadex's description; its request for a group is byte for byte what kadex
+  recorded from the original client.
 - `test_client` runs the client against a small server inside the test
   (`test_server.hpp`): logins and refusals, two clients talking, listings,
   folder changes, transfers of many sizes with cancelling, resuming and
-  failures, news, and servers that misbehave.
+  failures, news, a tracker, and servers that misbehave.
 - `kdx-cli` (`core/tools`) is a command-line client for tests against real
   servers; `kdx-cli --help` lists its commands. With `KDX_TRACE=1` in the
   environment the core prints every frame it sends and receives, with
@@ -188,6 +205,21 @@ confirmed while writing the core:
   count. The core reads both as an empty folder; it took the first for a
   broken answer until 2026-12-27, so a folder just created could not be
   opened on the original server.
+- Trackers, checked on 2026-12-27 against the original `KDXTrackerServ`
+  1.110 for Linux on this host and, in one short session, against a public
+  tracker of long standing. kadex's description of the client's side holds:
+  the 36-byte opener without a login field, version `0x01100000`, the guest
+  key, then 700/701 and 702/703. Added here:
+  - The tracker sends its welcome text as a 107 of its own accord, right
+    after the handshake, and nothing else: no 105 and no user list. The
+    original client shows the text in a window, as for a server.
+  - The time at the start of a server's record is weeks or months old for
+    servers that are up and counted users minutes ago, and several servers
+    share one value to within minutes. It is the time since which the tracker
+    has listed the server, not its last registration; the original client's
+    column is headed "Date Online". The core calls it `online`.
+  - The core does not send its ping to a tracker; nothing shows that the
+    original does, and a tracker owes us no answer to it.
 - An upload is one data frame and then an empty one. For an empty file that
   is two empty frames; with one, the original server never confirms.
 - A private message to a user who is not there is refused with error 1/12.

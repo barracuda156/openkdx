@@ -59,7 +59,10 @@ Bytes buildOpener(const OpenerSpec &spec, const Words &words)
 {
 	std::uint32_t version;
 	std::size_t field;
-	if (spec.userId != 0) {
+	if (spec.bare) {
+		version = kVersionCaller;
+		field = 0;
+	} else if (spec.userId != 0) {
 		version = kVersionField8;
 		field = 8;
 	} else {
@@ -71,6 +74,8 @@ Bytes buildOpener(const OpenerSpec &spec, const Words &words)
 	}
 	Bytes m(kOpenerBase + field, 0);
 	putHead(m.data(), version, spec.demand, words);
+	if (spec.bare)
+		return m;
 	if (spec.userId != 0)
 		storeBe32(m.data() + 37, spec.userId);
 	else

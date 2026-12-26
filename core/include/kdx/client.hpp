@@ -10,6 +10,7 @@
 namespace kdx {
 
 constexpr std::uint16_t kDefaultPort = 10700;
+constexpr std::uint16_t kTrackerPort = 10800;
 
 struct ConnectOptions {
 	std::string host;
@@ -17,6 +18,9 @@ struct ConnectOptions {
 	std::string login = "guest"; // 3 to 31 bytes
 	std::string password;        // empty for the guest account
 	std::string name;            // shown to other users; the login if empty
+	// The peer is a tracker, not a server: there is no login, and of the
+	// commands only the two tracker lists mean anything to it.
+	bool tracker = false;
 };
 
 // Commands return at once; results arrive as events. All members may be
@@ -56,6 +60,11 @@ public:
 	virtual void postNews(std::uint32_t groupId, const std::string &title,
 	                      const std::string &text) = 0;
 
+	// On a connection to a tracker. Answered with a TrackerGroupList and a
+	// TrackerServerList.
+	virtual void listTrackerGroups() = 0;
+	virtual void listTrackerServers(const std::string &group) = 0;
+
 	// Readable while events are queued. Poll it, never read from it.
 	virtual int notifyFd() const = 0;
 	virtual bool poll(Event &out) = 0;
@@ -65,7 +74,7 @@ std::unique_ptr<Client> makeClient();
 
 // "host", "host:port", "[v6 address]" or "[v6 address]:port" into the host
 // and port of options. False, with options untouched, if the text is none
-// of these.
+// of these. Without a port it is the usual one for what options.tracker says.
 bool parseAddress(const std::string &text, ConnectOptions &options);
 // The reverse, without the port when it is the usual one.
 std::string formatAddress(const ConnectOptions &options);

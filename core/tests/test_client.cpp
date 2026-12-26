@@ -46,11 +46,12 @@ void section(const char *name)
 
 template <class T> const char *eventName()
 {
-	static_assert(std::variant_size_v<Event> == 15, "name the new event");
+	static_assert(std::variant_size_v<Event> == 17, "name the new event");
 	static const char *const names[] = {
 	    "Connected",     "Disconnected", "ChatLine",        "DirListing", "UserListChanged",
 	    "TransferProgress", "NewsGroupList", "NewsMessageList", "NewsBody", "ServerInfo",
 	    "PrivateMessage", "NewsChanged",  "Failure",  "Greeting", "FileInfo",
+	    "TrackerGroupList", "TrackerServerList",
 	};
 	return names[Event(std::in_place_type<T>).index()];
 }
@@ -1192,6 +1193,65 @@ void testRobustness()
 		p->listDir({});
 		CHECK(p.next<DirListing>().error.empty());
 		checkServer(server);
+	}
+
+	section("a tracker");
+	{
+		TestServer server;
+		server.setGreeting("a directory\rof servers");
+		server.setTracker({
+		    {"General",
+		     {{"One", "the first", 0x7f000001, 10700, 3, kT0},
+		      {"Tw\xc3\xb6", "", 0xc0a80a14, 10701, 0, kT0 + 60}}},
+		    {"Empty", {}},
+		    {"garbage", {}},
+		});
+		Probe p;
+		ConnectOptions o;
+		o.host = "127.0.0.1";
+		o.port = server.port();
+		o.tracker = true;
+		p->connect(o);
+		p.next<Connected>();
+		CHECK(p.next<Greeting>().text == "a directory\nof servers");
+
+		p->listTrackerGroups();
+		const TrackerGroupList groups = p.next<TrackerGroupList>();
+		CHECK(groups.error.empty() && groups.groups.size() == 3);
+		CHECK(groups.groups[0].name == "General" && groups.groups[0].servers == 2);
+		CHECK(groups.groups[1].name == "Empty" && groups.groups[1].servers == 0);
+
+		p->listTrackerServers("General");
+		const TrackerServerList general = p.next<TrackerServerList>();
+		CHECK(general.group == "General" && general.error.empty() && general.servers.size() == 2);
+		const TrackerServer &one = general.servers[0], &two = general.servers[1];
+		CHECK(one.name == "One" && one.description == "the first" && one.host == "127.0.0.1" &&
+		      one.port == 10700 && one.users == 3 && one.online == kT0);
+		CHECK(two.name == "Tw\xc3\xb6" && two.description.empty() && two.host == "192.168.10.20" &&
+		      two.port == 10701 && two.users == 0 && two.online == kT0 + 60);
+
+		p->listTrackerServers("Empty");
+		const TrackerServerList empty = p.next<TrackerServerList>();
+		CHECK(empty.group == "Empty" && empty.error.empty() && empty.servers.empty());
+		p->listTrackerServers("garbage");
+		const TrackerServerList garbage = p.next<TrackerServerList>();
+		CHECK(garbage.group == "garbage" && !garbage.error.empty() && garbage.servers.empty());
+
+		// Nothing was said that only a server understands.
+		for (std::uint32_t type : {proto::op::kSetIdentity, proto::op::kJoinChat, proto::op::kPing})
+			CHECK(server.requests(type) == 0);
+		p->disconnect();
+		CHECK(p.next<Disconnected>().reason.empty());
+		p->listTrackerGroups();
+		CHECK(!p.next<TrackerGroupList>().error.empty());
+		checkServer(server);
+
+		// A server is no tracker: it has no account without a name.
+		TestServer plain;
+		Probe q;
+		o.port = plain.port();
+		q->connect(o);
+		CHECK(!q.next<Disconnected>().reason.empty());
 	}
 
 	section("transfer connection refused");

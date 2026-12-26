@@ -132,6 +132,35 @@ struct NewsChanged {
 	std::uint32_t messages = 0;
 };
 
+// A tracker is a directory of servers, sorted into groups.
+struct TrackerGroup {
+	std::string name;
+	std::string description;
+	std::uint32_t servers = 0;
+};
+
+struct TrackerServer {
+	std::string name;
+	std::string description;
+	std::string host; // an IPv4 address in dotted form
+	std::uint16_t port = 0;
+	std::uint32_t users = 0;
+	std::int64_t online = 0; // Unix time since when the tracker lists it, 0 if unknown
+};
+
+// The answer to listTrackerGroups().
+struct TrackerGroupList {
+	std::vector<TrackerGroup> groups;
+	std::string error; // non-empty when the request failed
+};
+
+// The answer to listTrackerServers().
+struct TrackerServerList {
+	std::string group;
+	std::vector<TrackerServer> servers;
+	std::string error; // non-empty when the request failed
+};
+
 // The server refused a command that has no event of its own to say so.
 struct Failure {
 	std::string action;
@@ -141,6 +170,6 @@ struct Failure {
 using Event = std::variant<Connected, Disconnected, ChatLine, DirListing, UserListChanged,
                            TransferProgress, NewsGroupList, NewsMessageList, NewsBody,
                            ServerInfo, PrivateMessage, NewsChanged, Failure, Greeting,
-                           FileInfo>;
+                           FileInfo, TrackerGroupList, TrackerServerList>;
 
 } // namespace kdx

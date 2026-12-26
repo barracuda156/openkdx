@@ -48,10 +48,11 @@ struct OpenerSpec {
 	std::string login;        // empty on a transfer link
 	std::uint32_t userId = 0; // transfer link: our own id on the server
 	std::uint32_t demand = kDemandLogin;
+	bool bare = false; // no login field at all: a link to a tracker
 };
 
 // The caller's first message, not yet scrambled. Empty if the login cannot be
-// sent: outside 3 to 31 bytes, unless the spec is a transfer's.
+// sent: outside 3 to 31 bytes, unless the spec is a transfer's or bare.
 Bytes buildOpener(const OpenerSpec &spec, const Words &words);
 
 struct Challenge {

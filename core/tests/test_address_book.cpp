@@ -144,6 +144,14 @@ static void formatAddresses()
 	o.port = kDefaultPort;
 	CHECK(formatAddress(o) == "::1");
 
+	// A tracker's usual port is another one.
+	ConnectOptions t;
+	t.tracker = true;
+	CHECK(parseAddress("tracker.example.org", t) && t.port == kTrackerPort && t.tracker);
+	CHECK(formatAddress(t) == "tracker.example.org");
+	CHECK(parseAddress("tracker.example.org:10700", t) && t.port == kDefaultPort);
+	CHECK(formatAddress(t) == "tracker.example.org:10700");
+
 	const char *hosts[] = {"host", "1.2.3.4", "::1", "fe80::1", "a.b.example"};
 	const unsigned ports[] = {1, 80, kDefaultPort, 10701, 65535};
 	for (const char *h : hosts) {

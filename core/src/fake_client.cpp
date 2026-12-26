@@ -176,6 +176,11 @@ public:
 		refuse("alias");
 	}
 	void getInfo(const Path &item) override { queue_.push(FileInfo{item, {}, 0, "not supported"}); }
+	void listTrackerGroups() override { queue_.push(TrackerGroupList{{}, "not supported"}); }
+	void listTrackerServers(const std::string &group) override
+	{
+		queue_.push(TrackerServerList{group, {}, "not supported"});
+	}
 
 	std::uint32_t download(const Path &file, const std::string &) override
 	{

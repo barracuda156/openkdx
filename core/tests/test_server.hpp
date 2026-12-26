@@ -10,6 +10,7 @@
 #include "handshake.hpp"
 #include "messages.hpp"
 #include "news.hpp"
+#include "tracker.hpp"
 
 #include <kdx/events.hpp>
 
@@ -358,6 +359,23 @@ public:
 		ackBeforeData_ = on;
 	}
 	// Sends the root's list unasked before every list it is asked for.
+	struct Listed {
+		std::string name;
+		std::string description;
+		std::uint32_t address = 0;
+		std::uint16_t port = 0;
+		std::uint16_t users = 0;
+		std::int64_t online = 0;
+	};
+	// Makes this a tracker: a caller without a login is let in with the guest
+	// key and may ask for these groups. A group called "garbage" answers with
+	// bytes that are no list.
+	void setTracker(std::vector<std::pair<std::string, std::vector<Listed>>> groups)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		tracker_ = true;
+		trackerGroups_ = std::move(groups);
+	}
 	void setGreeting(const std::string &text)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -875,6 +893,8 @@ private:
 				const auto it = accounts_.find(o->login);
 				if (it != accounts_.end())
 					key = kdx::masterKey(it->second);
+				else if (tracker_ && o->login.empty())
+					key = kdx::kGuestKey;
 			}
 		}
 
@@ -936,6 +956,19 @@ private:
 			sessions_.push_back(s);
 		}
 		cv_.notify_all();
+
+		if (login.empty()) {
+			std::string greet;
+			{
+				std::lock_guard<std::mutex> lock(mutex_);
+				greet = greeting_;
+			}
+			if (!greet.empty()) {
+				Writer w(4);
+				w.str(greet);
+				push(*c, op::kServerGreeting, w.take());
+			}
+		}
 
 		FrameReader reader(c->fd, *c->cipher);
 		Frame f;
@@ -1006,10 +1039,65 @@ private:
 			return onNewsRead(c, f);
 		case op::kPostNewsMessage:
 			return onPost(s, f);
+		case kdx::proto::op::kGetTrackerGroups:
+			return reply(c, f, kdx::proto::op::kTrackerGroups, trackerGroupList());
+		case kdx::proto::op::kGetTrackerServers:
+			return reply(c, f, kdx::proto::op::kTrackerServers, trackerServerList(p));
 		default:
 			problem("unexpected request " + std::to_string(f.header.type));
 			return answer(c, f, Code(1, 4));
 		}
+	}
+
+	Bytes trackerGroupList()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		Writer w;
+		w.u32(static_cast<std::uint32_t>(trackerGroups_.size()));
+		for (const auto &[name, servers] : trackerGroups_) {
+			Writer r(0x08);
+			r.setU16(0x00, static_cast<std::uint16_t>(servers.size()));
+			r.setU8(0x06, static_cast<std::uint8_t>(name.size()));
+			r.str(name);
+			r.zeros(kdx::round4(r.size()) - r.size());
+			w.raw(r.bytes());
+		}
+		return w.take();
+	}
+
+	Bytes trackerServerList(View p)
+	{
+		const std::size_t length = p.u8(2).value_or(0);
+		const auto text = p.sub(4, length);
+		if (!text || p.size() != 4 + length) {
+			problem("a malformed 702");
+			return Bytes();
+		}
+		const std::string group(reinterpret_cast<const char *>(text->data()), length);
+		if (group == "garbage")
+			return Bytes(7, 0xee);
+		std::lock_guard<std::mutex> lock(mutex_);
+		for (const auto &[name, servers] : trackerGroups_) {
+			if (name != group || servers.empty())
+				continue;
+			Writer w;
+			w.u32(static_cast<std::uint32_t>(servers.size()));
+			for (const Listed &l : servers) {
+				Writer r(0x22);
+				r.setU64(0x00, kdx::unixSecondsToKdx(l.online));
+				r.setU16(0x10, l.users);
+				r.setU8(0x19, static_cast<std::uint8_t>(l.name.size()));
+				r.setU8(0x1a, static_cast<std::uint8_t>(l.description.size()));
+				r.setU32(0x1c, l.address);
+				r.setU16(0x20, l.port);
+				r.str(l.name);
+				r.str(l.description);
+				r.zeros(kdx::round4(r.size()) - r.size());
+				w.raw(r.bytes());
+			}
+			return w.take();
+		}
+		return Bytes();
 	}
 
 	bool onIdentity(Session &s, const Frame &f)
@@ -1613,6 +1701,8 @@ private:
 	bool ackBeforeData_ = false;
 	bool unaskedLists_ = false;
 	std::string greeting_;
+	bool tracker_ = false;
+	std::vector<std::pair<std::string, std::vector<Listed>>> trackerGroups_;
 	bool refuseTransfers_ = false;
 	std::chrono::milliseconds infoDelay_{0};
 	std::uint64_t pauseAt_ = 0;

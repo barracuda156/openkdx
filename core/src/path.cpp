@@ -50,7 +50,7 @@ bool parseAddress(const std::string &text, ConnectOptions &options)
 	}
 	if (host.empty() || host.find_first_of(" \t\r\n") != std::string::npos)
 		return false;
-	std::uint16_t port = kDefaultPort;
+	std::uint16_t port = options.tracker ? kTrackerPort : kDefaultPort;
 	if (colon < text.size()) {
 		const std::string digits = text.substr(colon + 1);
 		if (digits.empty() || digits.size() > 5 ||
@@ -69,7 +69,7 @@ bool parseAddress(const std::string &text, ConnectOptions &options)
 std::string formatAddress(const ConnectOptions &options)
 {
 	const bool v6 = options.host.find(':') != std::string::npos;
-	if (options.port == kDefaultPort)
+	if (options.port == (options.tracker ? kTrackerPort : kDefaultPort))
 		return options.host;
 	return (v6 ? "[" + options.host + "]" : options.host) + ":" + std::to_string(options.port);
 }

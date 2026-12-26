@@ -24,6 +24,7 @@ add_library(kdxcore STATIC
 	src/link.cpp
 	src/messages.cpp
 	src/news.cpp
+	src/tracker.cpp
 	src/path.cpp
 	src/transfer.cpp)
 target_include_directories(kdxcore PUBLIC include)
@@ -33,14 +34,14 @@ foreach(test crypto handshake)
 	add_executable(test_${test} tests/test_${test}.cpp)
 	target_link_libraries(test_${test} PRIVATE kdxwire)
 endforeach()
-foreach(test event_queue address_book messages files news client)
+foreach(test event_queue address_book messages files news tracker client)
 	add_executable(test_${test} tests/test_${test}.cpp)
 	target_link_libraries(test_${test} PRIVATE kdxcore kdxwire)
 endforeach()
 add_executable(kdx-cli tools/kdx-cli.cpp)
 target_link_libraries(kdx-cli PRIVATE kdxcore)
 
-foreach(test crypto handshake event_queue address_book messages files news client)
+foreach(test crypto handshake event_queue address_book messages files news tracker client)
 	target_compile_definitions(test_${test} PRIVATE
 		KDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 	add_test(NAME ${test} COMMAND test_${test})

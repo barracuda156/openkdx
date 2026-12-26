@@ -32,6 +32,8 @@ const char *const kUsage =
 	"  --password TEXT    password (default: none)\n"
 	"  --name NAME        name shown to other users (default: the login)\n"
 	"  --timeout SECONDS  how long to wait for each answer (default: 30)\n"
+	"  --tracker          HOST is a tracker, not a server (default port: 10800); only\n"
+	"                     the commands tracker, listen and sleep make sense there\n"
 	"  --verbose          also print every event as it arrives, to stderr\n"
 	"\n"
 	"commands:\n"
@@ -53,6 +55,9 @@ const char *const kUsage =
 	"  news GROUPID               list the messages of a group: id, date, from, title\n"
 	"  read GROUPID ID            print a news message\n"
 	"  post GROUPID TITLE TEXT    post a news message\n"
+	"  tracker [GROUP]            on a tracker: list the groups (servers, name, description)\n"
+	"                             or a group's servers (users, online since, address, name,\n"
+	"                             description)\n"
 	"  sleep SECONDS              do nothing for a while (the connection stays up)\n"
 	"\n"
 	"Commands are separated by a literal -- argument and run in order on one connection.\n";
@@ -92,7 +97,7 @@ const Spec kSpecs[] = {
 	{"chat", 1, 1, "-"},     {"pm", 2, 2, "u-"},       {"listen", 1, 1, "s"},
 	{"groups", 0, 0, ""},    {"news", 1, 1, "u"},      {"read", 2, 2, "uu"},
 	{"post", 3, 3, "u--"},   {"sleep", 1, 1, "s"},     {"ln", 2, 2, "--"},
-	{"stat", 0, 1, "-"},
+	{"stat", 0, 1, "-"},     {"tracker", 0, 1, "-"},
 };
 
 bool parseUnsigned(const std::string &text, std::uint32_t &value)
@@ -160,6 +165,10 @@ Options parseArgs(int argc, char **argv)
 		}
 		if (arg == "--verbose") {
 			options.verbose = true;
+			continue;
+		}
+		if (arg == "--tracker") {
+			options.connect.tracker = true;
 			continue;
 		}
 		if (arg.compare(0, 2, "--") != 0 || arg.size() == 2)
@@ -309,6 +318,16 @@ struct Describe {
 	{
 		return "FileInfo " + clean(formatPath(e.path)) + (e.error.empty() ? "" : ": " + clean(e.error));
 	}
+	std::string operator()(const TrackerGroupList &e) const
+	{
+		return "TrackerGroupList " + std::to_string(e.groups.size()) +
+		       (e.error.empty() ? "" : ": " + clean(e.error));
+	}
+	std::string operator()(const TrackerServerList &e) const
+	{
+		return "TrackerServerList " + clean(e.group) + " " + std::to_string(e.servers.size()) +
+		       (e.error.empty() ? "" : ": " + clean(e.error));
+	}
 };
 
 class Session {
@@ -325,7 +344,7 @@ public:
 		client_->connect(options_.connect);
 		expect([](const Event &e) { return std::holds_alternative<Connected>(e); },
 		       "the server to accept the login");
-		if (!waitFor([this](const Event &) { return haveInfo_; }, timeout_))
+		if (!options_.connect.tracker && !waitFor([this](const Event &) { return haveInfo_; }, timeout_))
 			std::cerr << "kdx-cli: warning: no server info received\n";
 	}
 
@@ -383,6 +402,10 @@ public:
 			pm(number(0), a[1]);
 		else if (name == "listen")
 			listen(seconds(0));
+		else if (name == "tracker" && a.empty())
+			trackerGroups();
+		else if (name == "tracker")
+			trackerServers(a[0]);
 		else if (name == "groups")
 			groups();
 		else if (name == "news")
@@ -718,6 +741,43 @@ private:
 		const auto *f = std::get_if<Failure>(&e);
 		if (f && f->action == action)
 			throw Error(std::string(action) + ": " + clean(f->reason));
+	}
+
+	void trackerGroups()
+	{
+		client_->listTrackerGroups();
+		TrackerGroupList list;
+		expect([&](const Event &e) {
+			const auto *l = std::get_if<TrackerGroupList>(&e);
+			if (!l)
+				return false;
+			list = *l;
+			return true;
+		}, "the tracker's groups");
+		if (!list.error.empty())
+			throw Error("tracker: " + clean(list.error));
+		for (const TrackerGroup &group : list.groups)
+			std::cout << group.servers << '\t' << clean(group.name) << '\t'
+			          << clean(group.description) << '\n';
+	}
+
+	void trackerServers(const std::string &group)
+	{
+		client_->listTrackerServers(group);
+		TrackerServerList list;
+		expect([&](const Event &e) {
+			const auto *l = std::get_if<TrackerServerList>(&e);
+			if (!l || l->group != group)
+				return false;
+			list = *l;
+			return true;
+		}, "the servers of " + clean(group));
+		if (!list.error.empty())
+			throw Error("tracker: " + clean(list.error));
+		for (const TrackerServer &server : list.servers)
+			std::cout << server.users << '\t' << formatDate(server.online) << '\t'
+			          << clean(server.host) << ':' << server.port << '\t' << clean(server.name)
+			          << '\t' << clean(server.description) << '\n';
 	}
 
 	void groups()

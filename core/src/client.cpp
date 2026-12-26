@@ -5,6 +5,7 @@
 #include "files.hpp"
 #include "messages.hpp"
 #include "news.hpp"
+#include "tracker.hpp"
 #include "transfer.hpp"
 
 #include <algorithm>
@@ -66,6 +67,8 @@ struct Pending {
 		NewsRead,
 		FolderChange,
 		Info,
+		TrackerGroups,
+		TrackerServers,
 		Action,
 	};
 	Kind kind = Kind::Quiet;
@@ -241,6 +244,27 @@ public:
 		});
 	}
 
+	void listTrackerGroups() override
+	{
+		post([this] {
+			Pending p;
+			p.kind = Pending::Kind::TrackerGroups;
+			p.action = "list tracker groups";
+			request(proto::op::kGetTrackerGroups, Bytes(), std::move(p));
+		});
+	}
+
+	void listTrackerServers(const std::string &group) override
+	{
+		post([this, group] {
+			Pending p;
+			p.kind = Pending::Kind::TrackerServers;
+			p.action = group;
+			request(proto::op::kGetTrackerServers, proto::buildGetTrackerServers(group),
+			        std::move(p));
+		});
+	}
+
 	int notifyFd() const override { return events_.notifyFd(); }
 	bool poll(Event &out) override { return events_.poll(out); }
 
@@ -351,7 +375,7 @@ private:
 			const auto quiet = now - control_->lastActivity();
 			if (control_->status() != Channel::Status::Open && quiet > kLoginTimeout)
 				drop("the server did not answer");
-			else if (loggedIn_ && now - lastSent_ >= kKeepAlive)
+			else if (loggedIn_ && !options_.tracker && now - lastSent_ >= kKeepAlive)
 				request(op::kPing, Bytes(), Pending());
 		}
 		for (auto &t : transfers_)
@@ -415,8 +439,9 @@ private:
 		}
 		hs::OpenerSpec spec;
 		spec.login = options_.login;
-		control_ = std::make_unique<Channel>(std::move(addresses), masterKey(options_.password),
-		                                     spec);
+		spec.bare = options_.tracker;
+		control_ = std::make_unique<Channel>(
+		    std::move(addresses), options_.tracker ? kGuestKey : masterKey(options_.password), spec);
 	}
 
 	// Ends the session, if there is one, and says why.
@@ -476,6 +501,10 @@ private:
 	void onLogin()
 	{
 		loggedIn_ = true;
+		if (options_.tracker) {
+			events_.push(Connected{options_.host});
+			return;
+		}
 		proto::Identity identity;
 		identity.name = options_.name.empty() ? options_.login : options_.name;
 		request(op::kSetIdentity, proto::buildSetIdentity(identity), "set name");
@@ -573,6 +602,10 @@ private:
 			events_.push(DirListing{p.path, {}, why});
 		else if (p.kind == Pending::Kind::Info)
 			events_.push(FileInfo{p.path, {}, 0, why});
+		else if (p.kind == Pending::Kind::TrackerGroups)
+			events_.push(TrackerGroupList{{}, why});
+		else if (p.kind == Pending::Kind::TrackerServers)
+			events_.push(TrackerServerList{p.action, {}, why});
 		else if (p.kind != Pending::Kind::Quiet)
 			events_.push(Failure{p.action, why});
 	}
@@ -690,6 +723,12 @@ private:
 		case op::kNewsgroupList:
 			onNewsGroups(header, payload);
 			break;
+		case proto::op::kTrackerGroups:
+			onTrackerGroups(header, payload);
+			break;
+		case proto::op::kTrackerServers:
+			onTrackerServers(header, payload);
+			break;
 		case op::kNewsMessages:
 			onNewsMessages(header, payload);
 			break;
@@ -733,6 +772,8 @@ private:
 		case Pending::Kind::NewsGroups:
 		case Pending::Kind::NewsList:
 		case Pending::Kind::NewsRead:
+		case Pending::Kind::TrackerGroups:
+		case Pending::Kind::TrackerServers:
 			// The data is still to come.
 			return;
 		case Pending::Kind::FolderChange: {
@@ -793,6 +834,40 @@ private:
 		} else {
 			out.error = "the server sent an answer that cannot be read";
 		}
+		events_.push(std::move(out));
+	}
+
+	void onTrackerGroups(const FrameHeader &header, View payload)
+	{
+		if (!takePending(header, Pending::Kind::TrackerGroups))
+			return;
+		const auto list = proto::parseTrackerGroups(payload);
+		TrackerGroupList out;
+		for (const proto::TrackerGroupRecord &g : list.items)
+			out.groups.push_back({g.name, g.description, g.servers});
+		if (!list.clean && list.items.empty())
+			out.error = "the tracker sent a list that cannot be read";
+		events_.push(std::move(out));
+	}
+
+	void onTrackerServers(const FrameHeader &header, View payload)
+	{
+		const auto p = takePending(header, Pending::Kind::TrackerServers);
+		if (!p)
+			return;
+		const auto list = proto::parseTrackerServers(payload);
+		TrackerServerList out;
+		out.group = p->action;
+		for (const proto::TrackerServerRecord &s : list.items) {
+			const std::uint32_t a = s.address;
+			out.servers.push_back(
+			    {s.name, s.description,
+			     std::to_string(a >> 24) + "." + std::to_string((a >> 16) & 0xff) + "." +
+			         std::to_string((a >> 8) & 0xff) + "." + std::to_string(a & 0xff),
+			     s.port, s.users, kdxToUnixSeconds(s.registered)});
+		}
+		if (!list.clean && list.items.empty())
+			out.error = "the tracker sent a list that cannot be read";
 		events_.push(std::move(out));
 	}
 
