@@ -183,6 +183,11 @@ confirmed while writing the core:
   it for an answer attributes it to the wrong folder.
 - The original server sends no acknowledgement for a Set Identity or for a
   list request, only the data. kadex's server sends both.
+- The original server answers a list request for an empty folder with a 401
+  that has no payload at all, not a count of zero. kadex's server sends the
+  count. The core reads both as an empty folder; it took the first for a
+  broken answer until 2026-12-27, so a folder just created could not be
+  opened on the original server.
 - An upload is one data frame and then an empty one. For an empty file that
   is two empty frames; with one, the original server never confirms.
 - A private message to a user who is not there is refused with error 1/12.

@@ -1186,6 +1186,9 @@ void testRobustness()
 			const DirListing l = p.next<DirListing>();
 			CHECK(l.path == Path{name} && l.entries.empty() && !l.error.empty());
 		}
+		p->listDir({"garbage-none"});
+		const DirListing none = p.next<DirListing>();
+		CHECK(none.path == Path{"garbage-none"} && none.entries.empty() && none.error.empty());
 		p->listDir({});
 		CHECK(p.next<DirListing>().error.empty());
 		checkServer(server);

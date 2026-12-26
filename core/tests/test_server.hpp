@@ -664,6 +664,8 @@ private:
 			w.raw(bad.bytes());
 		} else if (which == "garbage-count") {
 			w.u32(1000000);
+		} else if (which == "garbage-none") {
+			// Nothing: what the vendor's server sends for an empty folder.
 		} else if (which == "garbage-many") {
 			w.u32(0xffffffffu);
 			w.raw(fileRecord("ok.txt", ok));

@@ -592,7 +592,8 @@ void fileListRefusals()
 
 	list = parseFileList(unhex("00000000"));
 	CHECK(list.clean && list.declared == 0 && list.items.empty());
-	CHECK(!parseFileList(Bytes()).clean);
+	list = parseFileList(Bytes());
+	CHECK(list.clean && list.items.empty() && list.declared == 0);
 	CHECK(!parseFileList(unhex("010203")).clean);
 
 	Bytes payload(4 + 0x38 * 2, 0);
@@ -602,7 +603,7 @@ void fileListRefusals()
 	CHECK(list.items.size() == 1 && !list.clean);
 
 	const Bytes whole = listPayload(4, items);
-	for (std::size_t n = 0; n < whole.size(); n++) {
+	for (std::size_t n = 1; n < whole.size(); n++) {
 		list = parseFileList(View(whole.data(), n));
 		CHECK(!list.clean && list.items.size() <= 4);
 	}

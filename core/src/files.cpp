@@ -94,6 +94,9 @@ std::optional<std::pair<FileItem, std::size_t>> parseFileRecord(View payload, st
 FileList parseFileList(View payload)
 {
 	FileList list;
+	// The vendor's server answers for an empty folder with no payload at all.
+	if (payload.empty())
+		return list;
 	const std::optional<std::uint32_t> declared = payload.u32(0);
 	if (!declared) {
 		list.clean = false;
