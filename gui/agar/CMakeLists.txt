@@ -50,7 +50,7 @@ add_custom_command(TARGET kdx-agar POST_BUILD
 
 if(APPLE)
 	# Built as C with a flag, so that the project needs no OBJC language.
-	set(MAC_SOURCES src/platform/cocoa_idle.m src/platform/mac_clipboard.m)
+	set(MAC_SOURCES src/platform/cocoa_app.m src/platform/mac_clipboard.m)
 	target_sources(kdx-agar PRIVATE ${MAC_SOURCES})
 	set_source_files_properties(${MAC_SOURCES} PROPERTIES
 		LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-Wno-unused-parameter")

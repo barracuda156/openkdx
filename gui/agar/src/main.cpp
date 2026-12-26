@@ -1,7 +1,7 @@
 #include "app.hpp"
 #include "headless.hpp"
 #ifdef __APPLE__
-#include "platform/cocoa_idle.h"
+#include "platform/cocoa_app.h"
 #include "platform/mac_clipboard.h"
 #endif
 #include "skin.hpp"
@@ -70,8 +70,8 @@ int main(int argc, char *argv[])
 	}
 
 #ifdef __APPLE__
-	if (std::strcmp(agDriverOps->name, "cocoa") == 0 && KdxCocoaIdleInstall() == -1)
-		std::fprintf(stderr, "kdx-agar: idle wait: %s\n", AG_GetError());
+	if (std::strcmp(agDriverOps->name, "cocoa") == 0 && KdxCocoaInstall() == -1)
+		std::fprintf(stderr, "kdx-agar: cocoa: %s\n", AG_GetError());
 	if (KdxClipboardInstall() == -1)
 		std::fputs("kdx-agar: no system clipboard\n", stderr);
 #endif

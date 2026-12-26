@@ -25,18 +25,19 @@ run on the G4.
 - `sdl2gl`: looks fine.
 - `cocoa`: windows have no system title bar, as intended. They cannot be
   resized (open issue 3).
-- Cmd+C and Cmd+V did not work. Fixed afterwards, see below; the fix has not
-  been checked on screen.
+- Cmd+C and Cmd+V did not work. After a first fix, pasting from the text
+  field's menu worked, so the system clipboard can be read.
+- Typed text went to Terminal instead of the program. A second fix, described
+  under the Agar findings, has not been checked on screen.
 
 ## Not verified
 
-- The system clipboard: copy and paste between this program and others. The
-  build user has no pasteboard over ssh, so `src/platform/mac_clipboard.m` has
-  only been compiled. The shortcuts themselves are tested by `--script
-  clipboard`, which sends SDL key events.
-- `cocoa`: dragging, idle CPU use, and typing after switching to another
-  program with Cmd+Tab. From the source, the driver may miss the release of
-  Command then and ignore typing until another modifier key is pressed.
+- Copying from this program into others. The build user has no pasteboard over
+  ssh.
+- `cocoa`: typing, the Command shortcuts, typing after a return with Cmd+Tab,
+  dragging, and idle CPU use. The build user has no window server, so
+  `src/platform/cocoa_app.m` has only been compiled. `--script clipboard` tests
+  the shortcuts with SDL key events only.
 - Speed on the 1.42 GHz G4, so the goal "runs acceptably on a G4" is open.
 - Modern macOS and 10.5.8.
 
@@ -164,6 +165,15 @@ Bugs:
   renames the key.
 - `drv_cocoa.m:1752`, `drv_sdl2gl.c:769`, `drv_sdl2fb.c:1813`: no clipboard
   functions, so copy and paste stay inside the program. We fill these slots.
+
+- `drv_cocoa.m:438`: the driver never makes the process a foreground
+  application. Without an application bundle its windows take clicks, but the
+  keyboard stays with the program that was active before. We call
+  `TransformProcessType()` and activate the program at the start.
+- `drv_cocoa.m:783`: modifier keys are tracked per window, from the events that
+  window receives, so a key released in another program stays pressed. We post
+  the current state whenever a window of ours gets the keyboard. Found by
+  reading.
 
 Behaviour to know:
 
