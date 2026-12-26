@@ -29,3 +29,6 @@ __pycache__/
 /run32.sh
 /run32dbg.sh
 /gdb32.sh
+
+# CMake build trees.
+/build*/
