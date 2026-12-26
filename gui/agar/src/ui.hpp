@@ -13,6 +13,9 @@ template <auto Method> void call(AG_Event *event)
 	(static_cast<T *>(AG_PTR(1))->*Method)();
 }
 
+// Call once, after AG_InitGraphics().
+void registerWidgets();
+
 struct WindowParts {
 	AG_Window *window;
 	AG_Box *body;

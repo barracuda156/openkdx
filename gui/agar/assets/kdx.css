@@ -10,12 +10,26 @@
  */
 
 AG_Window {
-	padding: 0;
+	padding: 0 1 0 1;
 	color: #333;
 	high-color: #333;
 	low-color: #333;
 	line-color: #000;
 	background-color: #333;
+	text-color: #fff;
+}
+
+/* background-color is the face of the boxes, line-color the zoom dash. */
+KdxTitlebar {
+	font-family: dejavu-sans;
+	font-weight: bold;
+	font-size: 12pt;
+	color: #9c1f14;
+	color#disabled: #222;
+	background-color: #444;
+	high-color: #8f8f8f;
+	low-color: #111;
+	line-color: #111;
 	text-color: #fff;
 }
 
@@ -26,6 +40,7 @@ AG_Box {
 	font-size: 12pt;
 	padding: 0;
 	spacing: 6 6;
+	background-color: #333;
 	high-color: #000;
 	low-color: #000;
 }

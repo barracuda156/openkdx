@@ -2,6 +2,7 @@
 
 #include "app.hpp"
 #include "headless.hpp"
+#include "widgets/kdx_titlebar.hpp"
 
 #include <cstdio>
 #include <functional>
@@ -93,6 +94,33 @@ AG_Button *findButton(void *parent, const std::string &label)
 	return nullptr;
 }
 
+KdxTitlebar *titlebar(AG_Window *window)
+{
+	AG_Widget *child;
+	AGOBJECT_FOREACH_CHILD(child, window, ag_widget) {
+		if (AG_OfClass(child, "AG_Widget:KdxTitlebar:*"))
+			return reinterpret_cast<KdxTitlebar *>(child);
+	}
+	AG_FatalErrorV("KDX", "no title bar");
+}
+
+void clickBox(AG_Window *window, KdxTitlebar::Box box)
+{
+	KdxTitlebar *tb = titlebar(window);
+	const AG_Rect r = KdxTitlebarBoxRect(tb, box);
+	clickAt(tb, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+void dragBy(int dx, int dy)
+{
+	const AG_Mouse *ms = AGDRIVER(agDriverSw)->mouse;
+	const int x = ms->x, y = ms->y;
+	button(AG_DRIVER_MOUSE_BUTTON_DOWN);
+	moveTo(x + dx / 2, y + dy / 2);
+	moveTo(x + dx, y + dy);
+	button(AG_DRIVER_MOUSE_BUTTON_UP);
+}
+
 void press(AG_Window *window, const char *label)
 {
 	AG_Button *b = findButton(window, label);
@@ -140,6 +168,35 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"incoming", [] {}, 9000},
 		    {"disconnect", [&app] { press(app.toolbar.window, "Connect..."); }},
 		    {"reconnect", [&app] { press(app.toolbar.window, "Connect..."); }},
+		};
+	if (script == "windows")
+		return {
+		    {"start", [] {}},
+		    {"focus-by-body-click",
+		     [&app] {
+			     const AG_Rect2 &r = AGWIDGET(app.chat.window)->rView;
+			     moveTo(r.x1 + 200, r.y2 - 20);
+			     click();
+		     }},
+		    {"close-hides",
+		     [&f] { clickBox(f.window, KdxTitlebar::CloseBox); }},
+		    {"toolbar-shows", [&app] { press(app.toolbar.window, "File Browser"); }},
+		    {"zoom", [&f] { clickBox(f.window, KdxTitlebar::ZoomBox); }},
+		    {"unzoom", [&f] { clickBox(f.window, KdxTitlebar::ZoomBox); }},
+		    {"resize",
+		     [&f] {
+			     const AG_Rect2 &r = AGWIDGET(f.window)->rView;
+			     moveTo(r.x2 - 3, r.y2 - 3);
+			     dragBy(120, 60);
+		     }},
+		    {"drag",
+		     [&app] {
+			     const AG_Rect2 &r = titlebar(app.chat.window)->wid.rView;
+			     moveTo(r.x1 + 60, r.y1 + 9);
+			     dragBy(120, -80);
+		     }},
+		    {"close-main-quits",
+		     [&app] { clickBox(app.toolbar.window, KdxTitlebar::CloseBox); }},
 		};
 	return {};
 }

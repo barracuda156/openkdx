@@ -1,13 +1,31 @@
 #include "ui.hpp"
 
+#include "widgets/kdx_titlebar.hpp"
+
+void registerWidgets()
+{
+	KdxTitlebarRegister();
+}
+
 WindowParts makeWindow(const char *caption, Uint flags)
 {
-	AG_Window *w = AG_WindowNew(flags);
+	AG_Window *w = AG_WindowNew(flags | AG_WINDOW_NOTITLE | AG_WINDOW_NOBACKGROUND);
 	AG_WindowSetCaptionS(w, caption);
+	if (flags & AG_WINDOW_NORESIZE) {
+		AG_WindowSetBottomBorder(w, 0);
+		AG_SetPadding(w, "0 1 1 1");
+	}
+	KdxTitlebarNew(w);
 	if (!(flags & AG_WINDOW_MAIN))
 		AG_WindowSetCloseAction(w, AG_WINDOW_HIDE);
 	AG_Box *body = AG_BoxNewVert(w, AG_BOX_EXPAND);
 	AG_SetPadding(body, "4 7 4 7");
+	// Agar's own window background starts one row above a window without a title.
+	AG_BoxSetStyle(body, AG_BOX_STYLE_PLAIN);
+	// Agar raises a window only for clicks that focus a widget.
+	AG_SetEvent(body, "mouse-button-down", [](AG_Event *event) {
+		AG_WindowFocus(static_cast<AG_Window *>(AG_PTR(1)));
+	}, "%p", w);
 	return {w, body};
 }
 

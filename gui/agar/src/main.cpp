@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "headless.hpp"
 #include "skin.hpp"
+#include "ui.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,7 @@ static void usage(FILE *to)
 {
 	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR]\n"
 	           "                [--shot FILE | --bench FRAMES] [--after MS]\n"
-	           "                [--script browse|chat [--shot-dir DIR]]\n", to);
+	           "                [--script browse|chat|windows [--shot-dir DIR]]\n", to);
 }
 
 static bool parse(int argc, char *argv[], Options &o)
@@ -58,6 +59,8 @@ int main(int argc, char *argv[])
 		std::fprintf(stderr, "kdx-agar: %s\n", AG_GetError());
 		return 1;
 	}
+
+	registerWidgets();
 
 	int status;
 	{
