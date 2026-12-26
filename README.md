@@ -11,7 +11,17 @@ a free, interoperable client and server.
 
 ## Status
 
-Protocol reverse-engineering is in progress. What is established so far:
+There is a working client core in C++ (`core/`): login, users, chat, private
+messages, file listing, downloads, uploads, folder changes and news, tested
+against the original server 1.620 and against kadex's server, on Linux and on
+Mac OS X 10.6 PowerPC. See [docs/core.md](docs/core.md). A prototype GUI on
+the Agar toolkit uses it. There is no server yet.
+
+The protocol itself is documented best by the kadex project
+(https://github.com/darktka/kadex), whose specification and test vectors the
+core is written and checked against. The notes below and `docs/protocol.md`
+are this project's own earlier findings; where they disagree with kadex,
+kadex is right.
 
 - **Transport**: TCP, default server port **10700** (alt + file-transfer ports
   configurable). Client binds TCP 10600 for client-to-client (DCC). A UDP socket
@@ -29,10 +39,9 @@ Protocol reverse-engineering is in progress. What is established so far:
   [docs/commands.md](docs/commands.md).
 - **Handshake**: a key-*confirmation* exchange (36- then 44-byte messages).
   No RSA/DH: each side proves a shared 256-bit Twofish key derived from the
-  password (guest = expanded `SHA1("")`) by sending `Twofish(SHA1(interleave(
+  password (the guest key is a constant) by sending `Twofish(SHA1(interleave(
   key, nonces)))`. Handshake messages are scrambled by a `2*x+0x4878` word PRNG.
-  Validated end-to-end against a live capture in `tests/test_vectors.py`. Open:
-  provenance of 3 key words and the scrambled record header layout.
+  Validated end-to-end against a live capture in `tests/test_vectors.py`.
 
 Full notes: [docs/protocol.md](docs/protocol.md).
 
@@ -44,7 +53,7 @@ Full notes: [docs/protocol.md](docs/protocol.md).
 | `tools/` | Reverse-engineering helpers (see below) |
 | `research/` | Scripts to run the original i386 binaries on a modern host |
 | `kdxproto/` | The reimplementation (Python reference library) |
-| `core/` | C++ client core without any GUI: events, client interface, a fake client for GUI work |
+| `core/` | C++ client core without any GUI, its tests and `kdx-cli`; see `docs/core.md` |
 | `gui/agar/` | `kdx-agar`, a prototype GUI on the Agar toolkit; see `docs/agar-gui/handover.md` |
 
 ### tools/

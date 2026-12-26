@@ -1,0 +1,17 @@
+#include "handshake.hpp"
+
+namespace kdx {
+namespace hs {
+namespace {
+
+const std::uint8_t kStory[] = {@KDX_STORY_BYTES@};
+
+} // namespace
+
+View story()
+{
+	return View(kStory, sizeof kStory);
+}
+
+} // namespace hs
+} // namespace kdx

@@ -17,5 +17,9 @@ endif()
 find_package(Threads REQUIRED)
 enable_testing()
 
+option(KDX_BUILD_GUI "Build the Agar GUI" ON)
+
 add_subdirectory(core)
-add_subdirectory(gui/agar)
+if(KDX_BUILD_GUI)
+	add_subdirectory(gui/agar)
+endif()

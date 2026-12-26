@@ -1,5 +1,11 @@
 # KDX protocol reverse-engineering notes
 
+> These are the project's early notes (November 2026). Parts are superseded:
+> message bodies are fixed big-endian layouts, not `(id, length, bytes)`
+> tuples, and the three "unexplained" words of the guest key are constants.
+> The kadex specification is the reference now; `docs/core.md` lists what
+> the C++ core added to it.
+
 Working notes. Targets: KDX Server 1.620 (Linux, i386) and KDX Client beta5 (Linux, i386)
 from preterhuman.net. Both are stripped ELF binaries built with GCC 3.x (libstdc++.so.5).
 

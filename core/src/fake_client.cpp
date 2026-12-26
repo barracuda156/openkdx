@@ -1,7 +1,8 @@
-#include <kdx/client.hpp>
 #include <kdx/event_queue.hpp>
+#include <kdx/fake_client.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -23,12 +24,12 @@ constexpr std::int64_t kDay = 86400;
 
 DirEntry folder(std::string name, int daysLater = 0)
 {
-	return {std::move(name), true, 0, kBaseTime + daysLater * kDay};
+	return {std::move(name), true, 0, kBaseTime + daysLater * kDay, ""};
 }
 
 DirEntry file(std::string name, std::uint64_t size, int daysLater = 0)
 {
-	return {std::move(name), false, size, kBaseTime + daysLater * kDay};
+	return {std::move(name), false, size, kBaseTime + daysLater * kDay, ""};
 }
 
 using Tree = std::map<std::string, std::vector<DirEntry>>;
@@ -77,29 +78,32 @@ Tree makeTree()
 const std::vector<NewsGroup> &newsGroups()
 {
 	static const std::vector<NewsGroup> groups = {
-	    {"General News", 4, "Yeah..."},
-	    {"Related Servers/Sites", 2, "Post servers and sites here"},
-	    {"Server Updates", 1, "Regarding server changes"},
-	    {"Chat Quotes", 0, "Chat logs for later"},
+	    {1, "General News", 4, "Yeah..."},
+	    {2, "Related Servers/Sites", 2, "Post servers and sites here"},
+	    {3, "Server Updates", 1, "Regarding server changes"},
+	    {4, "Chat Quotes", 0, "Chat logs for later"},
 	};
 	return groups;
 }
 
 struct Article {
-	const char *group, *title, *from, *text;
+	std::uint32_t group;
+	const char *title, *from, *text;
 };
 
 constexpr Article kArticles[] = {
-    {"General News", "Welcome", "KDX",
+    {1, "Welcome", "KDX",
      "Welcome to KDX!\nThis is the first news message in this newsgroup. Use the Post "
      "button to post another.\n\nNews from every server is kept in a different newsgroup."},
-    {"General News", "welcome!", "netfreak", "Good to see everyone here."},
-    {"General News", "upload", "Atomical", "I uploaded the archive to the requests folder."},
-    {"General News", "(no title)", "netfreak", "test"},
-    {"Related Servers/Sites", "mirror", "suger", "There is a mirror in downloads/mac."},
-    {"Related Servers/Sites", "old tracker", "sixfoot", "Does anyone still run a tracker?"},
-    {"Server Updates", "new disk", "netfreak", "The file area moved to a new disk."},
+    {1, "welcome!", "netfreak", "Good to see everyone here."},
+    {1, "upload", "Atomical", "I uploaded the archive to the requests folder."},
+    {1, "(no title)", "netfreak", "test"},
+    {2, "mirror", "suger", "There is a mirror in downloads/mac."},
+    {2, "old tracker", "sixfoot", "Does anyone still run a tracker?"},
+    {3, "new disk", "netfreak", "The file area moved to a new disk."},
 };
+
+constexpr const char *kUnsupported = "the simulated server cannot do this";
 
 constexpr const char *kChat[][2] = {
     {"netfreak", "hey, welcome back"},
@@ -127,9 +131,9 @@ public:
 		worker_.join();
 	}
 
-	void connect(const std::string &host) override
+	void connect(const ConnectOptions &options) override
 	{
-		post([this, host] { onConnect(host); });
+		post([this, options] { onConnect(options); });
 	}
 
 	void disconnect() override
@@ -141,18 +145,69 @@ public:
 	{
 		post([this, text] {
 			if (connected_)
-				queue_.push(ChatLine{"guest", text});
+				queue_.push(ChatLine{self_, text, kSelfId});
 		});
 	}
 
-	void listDir(const std::string &path) override
+	void sendPrivateMessage(std::uint32_t userId, const std::string &text) override
 	{
-		post([this, path] { onListDir(path); });
+		post([this, userId, text] {
+			for (const User &u : users_)
+				if (u.id == userId && userId != kSelfId)
+					queue_.push(PrivateMessage{u.id, u.name, "re: " + text});
+		});
 	}
 
-	void download(const std::string &path) override
+	void listDir(const Path &folder) override
 	{
-		post([this, path] { onDownload(path); });
+		post([this, folder] { onListDir(folder); });
+	}
+
+	void createFolder(const Path &, const std::string &) override { refuse("create folder"); }
+	void rename(const Path &, const std::string &) override { refuse("rename"); }
+	void moveToTrash(const Path &, const std::vector<std::string> &) override { refuse("delete"); }
+	void move(const Path &, const std::vector<std::string> &, const Path &) override
+	{
+		refuse("move");
+	}
+
+	void alias(const Path &, const std::vector<std::string> &, const Path &) override
+	{
+		refuse("alias");
+	}
+	void getInfo(const Path &item) override { queue_.push(FileInfo{item, {}, 0, "not supported"}); }
+
+	std::uint32_t download(const Path &file, const std::string &) override
+	{
+		const std::uint32_t id = ++nextTransferId_;
+		post([this, id, file] { onDownload(id, file); });
+		return id;
+	}
+
+	std::uint32_t upload(const std::string &localFile, const Path &) override
+	{
+		const std::uint32_t id = ++nextTransferId_;
+		post([this, id, localFile] {
+			const std::size_t slash = localFile.rfind('/');
+			TransferProgress t;
+			t.id = id;
+			t.name = localFile.substr(slash == std::string::npos ? 0 : slash + 1);
+			t.total = 1048576;
+			t.upload = true;
+			startTransfer(t);
+		});
+		return id;
+	}
+
+	void cancelTransfer(std::uint32_t id) override
+	{
+		post([this, id] {
+			if (!transfer_ || transfer_->id != id)
+				return;
+			transfer_->state = TransferState::Cancelled;
+			queue_.push(*transfer_);
+			transfer_.reset();
+		});
 	}
 
 	void listNewsGroups() override
@@ -160,32 +215,44 @@ public:
 		post([this] { queue_.push(NewsGroupList{newsGroups()}); });
 	}
 
-	void listNews(const std::string &group) override
+	void listNews(std::uint32_t groupId) override
 	{
-		post([this, group] {
-			NewsMessageList list{group, {}};
+		post([this, groupId] {
+			NewsMessageList list{groupId, {}};
 			std::uint32_t id = 0;
 			for (const Article &a : kArticles) {
 				id++;
-				if (group == a.group)
-					list.messages.push_back({id, a.title, a.from});
+				if (groupId == a.group)
+					list.messages.push_back({id, a.title, a.from, kBaseTime + id * kDay});
 			}
 			queue_.push(std::move(list));
 		});
 	}
 
-	void readNews(const std::string &group, std::uint32_t id) override
+	void readNews(std::uint32_t groupId, std::uint32_t id) override
 	{
-		post([this, group, id] {
+		post([this, groupId, id] {
 			if (id >= 1 && id <= std::size(kArticles))
-				queue_.push(NewsBody{group, id, kArticles[id - 1].text});
+				queue_.push(NewsBody{groupId, id, kArticles[id - 1].text});
 		});
+	}
+
+	void postNews(std::uint32_t, const std::string &, const std::string &) override
+	{
+		refuse("post news");
 	}
 
 	int notifyFd() const override { return queue_.notifyFd(); }
 	bool poll(Event &out) override { return queue_.poll(out); }
 
 private:
+	static constexpr std::uint32_t kSelfId = 5;
+
+	void refuse(const char *action)
+	{
+		post([this, action] { queue_.push(Failure{action, kUnsupported}); });
+	}
+
 	void post(std::function<void()> task)
 	{
 		{
@@ -239,16 +306,21 @@ private:
 			                           transfer_->done + transfer_->total / 40 + 1);
 			queue_.push(*transfer_);
 			nextTransfer_ = now + options_.transferInterval;
-			if (transfer_->done == transfer_->total)
+			if (transfer_->done == transfer_->total) {
+				transfer_->state = TransferState::Done;
+				queue_.push(*transfer_);
 				transfer_.reset();
+			}
 		}
 	}
 
-	void onConnect(const std::string &host)
+	void onConnect(const ConnectOptions &options)
 	{
 		connected_ = true;
-		users_ = {{1, "netfreak"}, {2, "suger"}, {3, "Atomical"}, {4, "sixfoot"}, {5, "guest"}};
-		queue_.push(Connected{host});
+		self_ = options.name.empty() ? options.login : options.name;
+		users_ = {{1, "netfreak"}, {2, "suger"}, {3, "Atomical"}, {4, "sixfoot"}, {kSelfId, self_}};
+		queue_.push(Connected{options.host});
+		queue_.push(ServerInfo{options.host, "Nothing here is real", options.host, kSelfId});
 		queue_.push(UserListChanged{users_});
 		queue_.push(ChatLine{"", "Public Chat: " + std::to_string(users_.size()) + " users here"});
 		nextChat_ = Clock::now() + options_.chatInterval;
@@ -260,40 +332,58 @@ private:
 			return;
 		connected_ = false;
 		nextChat_.reset();
-		transfer_.reset();
+		if (transfer_) {
+			transfer_->state = TransferState::Cancelled;
+			queue_.push(*transfer_);
+			transfer_.reset();
+		}
 		users_.clear();
 		queue_.push(UserListChanged{});
-		queue_.push(Disconnected{"closed by user"});
+		queue_.push(Disconnected{""});
 	}
 
-	void onListDir(const std::string &path)
+	void onListDir(const Path &path)
 	{
-		const auto it = tree_.find(path);
+		const auto it = tree_.find(formatPath(path));
 		if (it == tree_.end())
 			queue_.push(DirListing{path, {}, "no such folder"});
 		else
 			queue_.push(DirListing{path, it->second, ""});
 	}
 
-	void onDownload(const std::string &path)
+	void onDownload(std::uint32_t id, const Path &path)
 	{
-		if (transfer_)
-			return;
-		const std::size_t slash = path.rfind('/');
-		if (slash == std::string::npos)
-			return;
-		const std::string name = path.substr(slash + 1);
-		const auto it = tree_.find(slash == 0 ? "/" : path.substr(0, slash));
-		if (it == tree_.end())
-			return;
-		for (const DirEntry &e : it->second) {
-			if (e.name == name && !e.isDir) {
-				transfer_ = TransferProgress{++transferId_, name, 0, e.size};
-				queue_.push(*transfer_);
-				nextTransfer_ = Clock::now() + options_.transferInterval;
-				return;
+		TransferProgress t;
+		t.id = id;
+		t.name = path.empty() ? "" : path.back();
+		const auto it = path.empty() ? tree_.end()
+		                             : tree_.find(formatPath(Path(path.begin(), path.end() - 1)));
+		if (it != tree_.end()) {
+			for (const DirEntry &e : it->second) {
+				if (e.name == t.name && !e.isDir) {
+					t.total = e.size;
+					startTransfer(t);
+					return;
+				}
 			}
 		}
+		t.state = TransferState::Failed;
+		t.error = "no such file";
+		queue_.push(t);
+	}
+
+	// One at a time is all the simulation needs.
+	void startTransfer(TransferProgress t)
+	{
+		if (transfer_) {
+			t.state = TransferState::Failed;
+			t.error = "another transfer is running";
+			queue_.push(t);
+			return;
+		}
+		transfer_ = t;
+		queue_.push(t);
+		nextTransfer_ = Clock::now() + options_.transferInterval;
 	}
 
 	void addUser(std::string name)
@@ -318,8 +408,10 @@ private:
 	std::size_t chatIndex_ = 0;
 	std::optional<Clock::time_point> nextChat_;
 	std::optional<TransferProgress> transfer_;
-	std::uint32_t transferId_ = 0;
 	Clock::time_point nextTransfer_{};
+	std::string self_;
+
+	std::atomic<std::uint32_t> nextTransferId_{0};
 
 	std::thread worker_; // last: started after everything above exists
 };

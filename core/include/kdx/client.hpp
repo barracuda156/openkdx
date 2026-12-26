@@ -2,12 +2,22 @@
 
 #include <kdx/events.hpp>
 
-#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace kdx {
+
+constexpr std::uint16_t kDefaultPort = 10700;
+
+struct ConnectOptions {
+	std::string host;
+	std::uint16_t port = kDefaultPort;
+	std::string login = "guest"; // 3 to 31 bytes
+	std::string password;        // empty for the guest account
+	std::string name;            // shown to other users; the login if empty
+};
 
 // Commands return at once; results arrive as events. All members may be
 // called from one thread (the GUI's) while the implementation works on others.
@@ -15,25 +25,58 @@ class Client {
 public:
 	virtual ~Client() = default;
 
-	virtual void connect(const std::string &host) = 0;
+	virtual void connect(const ConnectOptions &options) = 0;
 	virtual void disconnect() = 0;
+
 	virtual void sendChat(const std::string &text) = 0;
-	virtual void listDir(const std::string &path) = 0;
-	virtual void download(const std::string &path) = 0;
+	virtual void sendPrivateMessage(std::uint32_t userId, const std::string &text) = 0;
+
+	virtual void listDir(const Path &folder) = 0;
+	virtual void createFolder(const Path &parent, const std::string &name) = 0;
+	virtual void rename(const Path &item, const std::string &newName) = 0;
+	virtual void moveToTrash(const Path &parent, const std::vector<std::string> &names) = 0;
+	virtual void move(const Path &parent, const std::vector<std::string> &names,
+	                  const Path &destination) = 0;
+	// Like move(), but the items stay and aliases to them appear in destination.
+	virtual void alias(const Path &parent, const std::vector<std::string> &names,
+	                   const Path &destination) = 0;
+	// Answered with a FileInfo. An empty path asks about the shared volume.
+	virtual void getInfo(const Path &item) = 0;
+
+	// Both return the id that the TransferProgress events of the transfer
+	// carry. A download is written to localFile, which is replaced when the
+	// transfer completes; an upload goes into folder under the file's own name.
+	virtual std::uint32_t download(const Path &file, const std::string &localFile) = 0;
+	virtual std::uint32_t upload(const std::string &localFile, const Path &folder) = 0;
+	virtual void cancelTransfer(std::uint32_t id) = 0;
+
 	virtual void listNewsGroups() = 0;
-	virtual void listNews(const std::string &group) = 0;
-	virtual void readNews(const std::string &group, std::uint32_t id) = 0;
+	virtual void listNews(std::uint32_t groupId) = 0;
+	virtual void readNews(std::uint32_t groupId, std::uint32_t id) = 0;
+	virtual void postNews(std::uint32_t groupId, const std::string &title,
+	                      const std::string &text) = 0;
 
 	// Readable while events are queued. Poll it, never read from it.
 	virtual int notifyFd() const = 0;
 	virtual bool poll(Event &out) = 0;
 };
 
-struct FakeOptions {
-	std::chrono::milliseconds chatInterval{4000};
-	std::chrono::milliseconds transferInterval{100};
-};
+std::unique_ptr<Client> makeClient();
 
-std::unique_ptr<Client> makeFakeClient(const FakeOptions &options = {});
+// "host", "host:port", "[v6 address]" or "[v6 address]:port" into the host
+// and port of options. False, with options untouched, if the text is none
+// of these.
+bool parseAddress(const std::string &text, ConnectOptions &options);
+// The reverse, without the port when it is the usual one.
+std::string formatAddress(const ConnectOptions &options);
+
+// "/a/b" to {"a", "b"} and back, for display and for typing. A name that
+// holds a slash cannot be written this way.
+Path parsePath(const std::string &text);
+std::string formatPath(const Path &path);
+
+// A name from a server made safe as the name of a local file: no folder
+// separators, not "." or "..", never empty.
+std::string localFileName(const std::string &remoteName);
 
 } // namespace kdx

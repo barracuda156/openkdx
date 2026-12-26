@@ -35,9 +35,12 @@ static void keepsOrderPerProducer()
 	std::vector<std::thread> producers;
 	for (int p = 0; p < kProducers; p++)
 		producers.emplace_back([&q, p] {
-			for (int i = 0; i < kEach; i++)
-				q.push(TransferProgress{static_cast<std::uint32_t>(p), "",
-				                        static_cast<std::uint64_t>(i), 0});
+			for (int i = 0; i < kEach; i++) {
+				TransferProgress t;
+				t.id = static_cast<std::uint32_t>(p);
+				t.done = static_cast<std::uint64_t>(i);
+				q.push(t);
+			}
 		});
 
 	std::map<std::uint32_t, std::uint64_t> next;
