@@ -4,7 +4,10 @@
 
 void setWindowGeometry(AG_Window *window, const AG_Rect &r);
 
-// Fills the screen, without the menu bar and the Dock, or undoes that.
+// The screen without the menu bar and the Dock, in window coordinates.
+AG_Rect usableScreen(AG_Window *window);
+
+// Fills that, or undoes it.
 void toggleZoom(AG_Window *window);
 
 // The pointer in coordinates that do not move with the window.

@@ -9,6 +9,7 @@ struct KdxTitlebar {
 
 	AG_Widget wid;
 	int caption; // surface, or -1
+	Uint32 captionHash; // of the text the surface shows
 	Box pressed;
 	bool moving;
 	int grabX, grabY;

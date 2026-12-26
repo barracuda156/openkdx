@@ -28,22 +28,39 @@ target_compile_definitions(agar INTERFACE _USE_AGAR_TYPES)
 target_link_libraries(agar INTERFACE ${AGAR_LIBS})
 
 add_executable(kdx-agar
+	src/address_book_window.cpp
 	src/app.cpp
 	src/chat_window.cpp
+	src/commands_menu.cpp
 	src/file_browser.cpp
+	src/greeting_window.cpp
 	src/headless.cpp
+	src/icons.cpp
+	src/info_window.cpp
+	src/local_chooser.cpp
 	src/main.cpp
+	src/message_window.cpp
+	src/messages_window.cpp
 	src/news_window.cpp
+	src/prompt_window.cpp
 	src/script.cpp
+	src/server_window.cpp
 	src/skin.cpp
 	src/toolbar.cpp
 	src/transfers_window.cpp
 	src/ui.cpp
 	src/user_list.cpp
 	src/window_geometry.cpp
+	src/widgets/kdx_icons.cpp
 	src/widgets/kdx_list.cpp
+	src/widgets/kdx_menu.cpp
+	src/widgets/kdx_popup_button.cpp
 	src/widgets/kdx_resize_corner.cpp
-	src/widgets/kdx_titlebar.cpp)
+	src/widgets/kdx_status_line.cpp
+	src/widgets/kdx_text.cpp
+	src/widgets/kdx_text_pane.cpp
+	src/widgets/kdx_titlebar.cpp
+	src/widgets/kdx_transfer_list.cpp)
 target_include_directories(kdx-agar PRIVATE src)
 target_link_libraries(kdx-agar PRIVATE kdxcore agar)
 add_custom_command(TARGET kdx-agar POST_BUILD

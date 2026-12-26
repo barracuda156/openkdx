@@ -36,30 +36,45 @@ NewsWindow::NewsWindow(kdx::Client &c) : client(c)
 void NewsWindow::refresh()
 {
 	client.listNewsGroups();
+	const int group = KdxListSelected(groupList);
+	if (group != -1)
+		client.listNews(groups[group].id);
 }
 
 void NewsWindow::openGroup()
 {
 	const int row = KdxListSelected(groupList);
 	if (row != -1)
-		client.listNews(groups[row].name);
+		client.listNews(groups[row].id);
 }
 
 void NewsWindow::openMessage()
 {
-	const int group = KdxListSelected(groupList), row = KdxListSelected(messageList);
-	if (group != -1 && row != -1)
-		client.readNews(groups[group].name, messages[row].id);
+	const int row = KdxListSelected(messageList);
+	if (row != -1)
+		client.readNews(messagesGroup, messages[row].id);
 }
 
 void NewsWindow::apply(const kdx::NewsGroupList &list)
 {
-	clear();
+	const int row = KdxListSelected(groupList);
+	const std::uint32_t keep = row != -1 ? groups[row].id : 0;
+	int selectedRow = -1;
 	groups = list.groups;
 	std::vector<KdxListRow> rows;
-	for (const kdx::NewsGroup &g : groups)
+	for (const kdx::NewsGroup &g : groups) {
+		if (row != -1 && g.id == keep)
+			selectedRow = static_cast<int>(rows.size());
 		rows.push_back({printable(g.name), std::to_string(g.messages), printable(g.description)});
+	}
 	KdxListSetRows(groupList, std::move(rows));
+	if (selectedRow != -1) {
+		KdxListSelect(groupList, selectedRow);
+		return;
+	}
+	messages.clear();
+	KdxListSetRows(messageList, {});
+	setTextView(body, "");
 	KdxListSelect(groupList, 0);
 	openGroup();
 }
@@ -67,24 +82,44 @@ void NewsWindow::apply(const kdx::NewsGroupList &list)
 void NewsWindow::apply(const kdx::NewsMessageList &list)
 {
 	const int group = KdxListSelected(groupList);
-	if (group == -1 || groups[group].name != list.group)
+	if (group == -1 || groups[group].id != list.groupId)
 		return;
+	const bool refreshed = list.groupId == messagesGroup;
+	const int row = KdxListSelected(messageList);
+	const std::uint32_t keep = row != -1 ? messages[row].id : 0;
+	int selectedRow = -1;
+	messagesGroup = list.groupId;
 	messages = list.messages;
 	std::vector<KdxListRow> rows;
-	for (const kdx::NewsMessage &m : messages)
+	for (const kdx::NewsMessage &m : messages) {
+		if (refreshed && row != -1 && m.id == keep)
+			selectedRow = static_cast<int>(rows.size());
 		rows.push_back({printable(m.title), printable(m.from)});
+	}
 	KdxListSetRows(messageList, std::move(rows));
-	KdxListScrollTo(messageList, 0);
-	setTextView(body, "");
+	if (!refreshed)
+		KdxListScrollTo(messageList, 0);
+	KdxListSelect(messageList, selectedRow);
+	if (selectedRow == -1)
+		setTextView(body, "");
 }
 
 void NewsWindow::apply(const kdx::NewsBody &b)
 {
-	const int group = KdxListSelected(groupList), row = KdxListSelected(messageList);
-	if (group == -1 || row == -1 || groups[group].name != b.group || messages[row].id != b.id)
+	const int row = KdxListSelected(messageList);
+	if (row == -1 || b.groupId != messagesGroup || messages[row].id != b.id)
 		return;
 	setTextView(body, b.text);
 	AG_TextboxSetCursorPos(body, 0);
+}
+
+void NewsWindow::apply(const kdx::NewsChanged &change)
+{
+	const int group = KdxListSelected(groupList);
+	if (group != -1 && groups[group].id == change.groupId)
+		refresh();
+	else
+		client.listNewsGroups();
 }
 
 void NewsWindow::clear()
@@ -94,4 +129,9 @@ void NewsWindow::clear()
 	KdxListSetRows(groupList, {});
 	KdxListSetRows(messageList, {});
 	setTextView(body, "");
+}
+
+void NewsWindow::showFailure(const std::string &text)
+{
+	setTextView(body, text);
 }

@@ -2,10 +2,13 @@
 
 #include "../window_geometry.hpp"
 
+#include <algorithm>
 #include <initializer_list>
+#include <utility>
 
-constexpr int kBoxSize = 9;
+constexpr int kBoxSize = 14;
 constexpr int kBoxInset = 4;
+constexpr int kGlyphSize = kBoxSize - 4; // inside the bevel and a margin of one pixel
 constexpr int kOutline = 1; // the window outline covers the top row
 
 static AG_Window *windowOf(const KdxTitlebar *tb)
@@ -44,6 +47,7 @@ static void init(void *obj)
 	tb->wid.flags |= AG_WIDGET_HFILL | AG_WIDGET_USE_TEXT | AG_WIDGET_UNFOCUSED_BUTTONUP |
 	                 AG_WIDGET_UNFOCUSED_MOTION;
 	tb->caption = -1;
+	tb->captionHash = 0;
 	tb->pressed = KdxTitlebar::NoBox;
 	tb->moving = false;
 	tb->grabX = tb->grabY = 0;
@@ -55,10 +59,48 @@ static void init(void *obj)
 	}, nullptr);
 }
 
+static Uint32 hashOf(const char *text)
+{
+	Uint32 h = 2166136261u;
+	for (; *text != '\0'; text++)
+		h = (h ^ static_cast<unsigned char>(*text)) * 16777619u;
+	return h;
+}
+
 static void sizeRequest(void *obj, AG_SizeReq *r)
 {
 	r->w = 4 * (kBoxInset + kBoxSize);
 	r->h = AGWIDGET_FONT(obj)->lineskip + 4 + kOutline;
+}
+
+// A cross in the close box, a plus in the zoom box, in whole pixels to stay sharp.
+static void drawGlyph(KdxTitlebar *tb, const AG_Rect &box, KdxTitlebar::Box which)
+{
+	const int n = kGlyphSize, x0 = box.x + 2, y0 = box.y + 2;
+	const AG_Color *color = &AG_WCOLOR(tb, AG_TEXT_COLOR);
+	const auto fill = [&](int x, int y, int w, int h) {
+		const AG_Rect r = {x0 + x, y0 + y, w, h};
+		AG_DrawRect(tb, &r, color);
+	};
+	if (which == KdxTitlebar::ZoomBox) {
+		fill(n / 2 - 1, 0, 2, n);
+		fill(0, n / 2 - 1, n, 2);
+		return;
+	}
+	for (int row = 0; row < n; row++) {
+		int a1 = std::max(row - 1, 0), a2 = std::min(row + 1, n - 1);
+		int b1 = std::max(n - 2 - row, 0), b2 = std::min(n - row, n - 1);
+		if (a1 > b1) {
+			std::swap(a1, b1);
+			std::swap(a2, b2);
+		}
+		if (b1 <= a2 + 1) {
+			fill(a1, row, std::max(a2, b2) - a1 + 1, 1);
+		} else {
+			fill(a1, row, a2 - a1 + 1, 1);
+			fill(b1, row, b2 - b1 + 1, 1);
+		}
+	}
 }
 
 static void drawBox(KdxTitlebar *tb, KdxTitlebar::Box box)
@@ -69,8 +111,7 @@ static void drawBox(KdxTitlebar *tb, KdxTitlebar::Box box)
 		AG_DrawBoxSunk(tb, &r, face);
 	else
 		AG_DrawBoxRaised(tb, &r, face);
-	if (box == KdxTitlebar::ZoomBox)
-		AG_DrawLineH(tb, r.x + 2, r.x + r.w - 3, r.y + r.h - 3, &AG_WCOLOR(tb, AG_LINE_COLOR));
+	drawGlyph(tb, r, box);
 }
 
 static void draw(void *obj)
@@ -81,10 +122,16 @@ static void draw(void *obj)
 	AG_DrawRect(tb, &tb->wid.r,
 	            AG_WindowIsFocused(win) ? &AG_WCOLOR(tb, AG_FG_COLOR)
 	                                    : &AG_WCOLOR_DISABLED(tb, AG_FG_COLOR));
+	const Uint32 hash = hashOf(win->caption);
+	if (tb->caption != -1 && tb->captionHash != hash) {
+		AG_WidgetUnmapSurface(tb, tb->caption);
+		tb->caption = -1;
+	}
 	if (tb->caption == -1) {
 		AG_TextColor(&AG_WCOLOR(tb, AG_TEXT_COLOR));
 		if (AG_Surface *s = AG_TextRender(win->caption))
 			tb->caption = AG_WidgetMapSurface(tb, s);
+		tb->captionHash = hash;
 	}
 	if (tb->caption != -1) {
 		AG_PushBlendingMode(tb, AG_ALPHA_SRC, AG_ALPHA_ONE_MINUS_SRC);

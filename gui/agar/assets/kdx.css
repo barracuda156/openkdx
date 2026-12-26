@@ -19,7 +19,7 @@ AG_Window {
 	text-color: #fff;
 }
 
-/* background-color is the face of the boxes, line-color the zoom dash. */
+/* background-color is the face of the boxes, text-color their cross and plus. */
 KdxTitlebar {
 	font-family: dejavu-sans;
 	font-weight: bold;
@@ -29,13 +29,29 @@ KdxTitlebar {
 	background-color: #444;
 	high-color: #8f8f8f;
 	low-color: #111;
-	line-color: #111;
 	text-color: #fff;
 }
 
 KdxResizeCorner {
 	background-color: #333;
 	line-color: #777;
+}
+
+/* line-color is the frame, low-color and high-color the separator line. */
+/* Horizontal spacing follows the check mark, vertical spacing is added to each row. */
+KdxMenu {
+	font-family: dejavu-sans;
+	font-weight: bold;
+	font-size: 12pt;
+	padding: 3 16 3 10;
+	spacing: 5 3;
+	background-color: #333;
+	line-color: #9c1f14;
+	low-color: #131313;
+	high-color: #656565;
+	selection-color: #9c1f14;
+	text-color: #fff;
+	text-color#disabled: #8a8a8a;
 }
 
 /* color is the header, low-color the text on the selection. */
@@ -46,6 +62,15 @@ KdxList {
 	selection-color: #f7ce46;
 	text-color: #fff;
 	low-color: #000;
+}
+
+/* The File Browser's path: a button with an arrow box at the right. */
+KdxPopupButton {
+	padding: 2 7 3 7;
+	color: #444;
+	high-color: #8f8f8f;
+	low-color: #111;
+	text-color: #fff;
 }
 
 /* Everything inside a window body inherits this font. */
@@ -106,6 +131,15 @@ AG_Label {
 	font-weight: normal;
 	background-color: #0000;
 	text-color: #8f8f8f;
+}
+/* Captions and text in the Connect, Bookmark and message windows. */
+AG_Box > "form-label" {
+	font-weight: bold;
+	text-color: #fff;
+}
+/* The frame of the button that Return presses. */
+AG_Box > "default-button" {
+	background-color: #9c1f14;
 }
 AG_Menu {
 	padding: 2 5 2 5;
@@ -222,4 +256,30 @@ AG_Toolbar {
 }
 AG_UCombo > "trigger" {
 	padding: 3;
+}
+
+/* File Transfers. color is the trough of the bar, high-color its fill and
+ * low-color the text on the selection. */
+KdxTransferList {
+	color: #111;
+	background-color: #333;
+	high-color: #9c1f14;
+	low-color: #000;
+	line-color: #000;
+	selection-color: #f7ce46;
+	text-color: #fff;
+}
+/* The connections and transfers under the buttons. */
+KdxStatusLine {
+	background-color: #333;
+	text-color: #fff;
+}
+/* The server's greeting, in the fixed-width font in assets/fonts. */
+KdxTextPane {
+	font-family: dejavu-sans-mono;
+	font-weight: bold;
+	font-size: 11pt;
+	background-color: #000;
+	line-color: #000;
+	text-color: #0f0;
 }

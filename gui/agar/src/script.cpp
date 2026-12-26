@@ -2,14 +2,19 @@
 
 #include "app.hpp"
 #include "headless.hpp"
+#include "widgets/kdx_menu.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
 #include <SDL.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 namespace {
 
@@ -37,7 +42,11 @@ void moveTo(int x, int y)
 
 void button(enum ag_driver_event_type type, AG_MouseButton which = AG_MOUSE_LEFT)
 {
-	const AG_Mouse *ms = AGDRIVER(agDriverSw)->mouse;
+	AG_Mouse *ms = AGDRIVER(agDriverSw)->mouse;
+	// The driver keeps the state before it hands the event on.
+	const int bit = AG_MOUSE_BUTTON(which);
+	const bool down = type == AG_DRIVER_MOUSE_BUTTON_DOWN;
+	ms->btnState = static_cast<AG_MouseButton>(down ? ms->btnState | bit : ms->btnState & ~bit);
 	AG_DriverEvent e{};
 	e.type = type;
 	e.button.which = which;
@@ -155,29 +164,575 @@ void clickRow(KdxList *list, int row)
 	clickAt(list, r.x + 40, r.y + r.h / 2);
 }
 
+void rightClickAt(void *widget, int x, int y)
+{
+	const AG_Rect2 &r = AGWIDGET(widget)->rView;
+	moveTo(r.x1 + x, r.y1 + y);
+	button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_RIGHT);
+	button(AG_DRIVER_MOUSE_BUTTON_UP, AG_MOUSE_RIGHT);
+}
+
+// A modifier as the driver reports it: the keyboard state first, then the key.
+void modifier(enum ag_driver_event_type type, AG_KeySym sym)
+{
+	AG_KeyboardUpdate(AGDRIVER(agDriverSw)->kbd,
+	                  type == AG_DRIVER_KEY_DOWN ? AG_KEY_PRESSED : AG_KEY_RELEASED, sym);
+	AG_DriverEvent e{};
+	e.type = type;
+	e.key.ks = sym;
+	dispatch(e);
+}
+
+void controlClickAt(void *widget, int x, int y)
+{
+	modifier(AG_DRIVER_KEY_DOWN, AG_KEY_LCTRL);
+	clickAt(widget, x, y);
+	modifier(AG_DRIVER_KEY_UP, AG_KEY_LCTRL);
+}
+
+// The empty part of a list with few rows.
+void rightClickEmpty(KdxList *list)
+{
+	rightClickAt(list, 60, AGWIDGET(list)->h - 20);
+}
+
+void rightClickRow(KdxList *list, int row, int x = 40)
+{
+	const AG_Rect r = KdxListRowRect(list, row);
+	rightClickAt(list, r.x + x, r.y + r.h / 2);
+}
+
+void clickMenuItem(const std::string &label)
+{
+	AG_Rect r;
+	if (!KdxMenuItemRect(label, &r))
+		AG_FatalErrorV("KDX", label.c_str());
+	clickAt(KdxMenuWidget(), r.x + r.w / 2, r.y + r.h / 2);
+}
+
+void disconnectByMenu(AG_Window *toolbar)
+{
+	press(toolbar, "Commands");
+	clickMenuItem("Disconnect");
+}
+
+// The first folder or the first file, scrolled into view.
+void selectFirst(FileBrowser &f, bool folder)
+{
+	for (std::size_t i = 0; i < f.entries.size(); i++) {
+		if (f.entries[i].isDir == folder) {
+			KdxListSelect(f.list, static_cast<int>(i));
+			return;
+		}
+	}
+}
+
+// A click on the entry with that name, scrolled into view first.
+void clickEntry(FileBrowser &f, const std::string &name)
+{
+	for (std::size_t i = 0; i < f.entries.size(); i++) {
+		if (f.entries[i].name == name) {
+			KdxListScrollTo(f.list, static_cast<int>(i));
+			clickRow(f.list, static_cast<int>(i));
+			return;
+		}
+	}
+	std::fprintf(stderr, "script: no entry \"%s\"\n", name.c_str());
+}
+
+// A key alone, with the modifier state the driver keeps for its events.
+void keyEvent(enum ag_driver_event_type type, AG_KeySym sym)
+{
+	AG_KeyboardUpdate(AGDRIVER(agDriverSw)->kbd,
+	                  type == AG_DRIVER_KEY_DOWN ? AG_KEY_PRESSED : AG_KEY_RELEASED, sym);
+	AG_DriverEvent e{};
+	e.type = type;
+	e.key.ks = sym;
+	dispatch(e);
+}
+
+// A right click, or a click with Control, at a point in the widget.
+void contextClickAt(void *widget, int x, int y, bool control = false)
+{
+	const AG_Rect2 &r = AGWIDGET(widget)->rView;
+	moveTo(r.x1 + x, r.y1 + y);
+	if (control) {
+		keyEvent(AG_DRIVER_KEY_DOWN, AG_KEY_LCTRL);
+		click();
+		keyEvent(AG_DRIVER_KEY_UP, AG_KEY_LCTRL);
+	} else {
+		button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_RIGHT);
+		button(AG_DRIVER_MOUSE_BUTTON_UP, AG_MOUSE_RIGHT);
+	}
+}
+
+void contextOnRow(KdxList *list, int row, bool control = false)
+{
+	KdxListScrollTo(list, row);
+	const AG_Rect r = KdxListRowRect(list, row);
+	contextClickAt(list, r.x + 40, r.y + r.h / 2, control);
+}
+
+void contextOnEntry(FileBrowser &f, const std::string &name, bool control = false)
+{
+	for (std::size_t i = 0; i < f.entries.size(); i++) {
+		if (f.entries[i].name == name) {
+			contextOnRow(f.list, static_cast<int>(i), control);
+			return;
+		}
+	}
+	AG_FatalErrorV("KDX", ("no entry " + name).c_str());
+}
+
+// Below the last row, in a list that does not fill its height.
+void contextOnEmpty(KdxList *list)
+{
+	const AG_Rect r = KdxListRowRect(list, list->rowCount);
+	contextClickAt(list, r.x + 40, r.y + r.h / 2);
+}
+
+void printMenu(const char *where)
+{
+	std::printf("menu %s:\n", where);
+	if (!KdxMenuIsOpen())
+		std::printf("  (none)\n");
+	for (const KdxMenuItem &item : KdxMenuItems())
+		std::printf("  %s%s%s\n", item.label.empty() ? "----" : item.label.c_str(),
+		            item.enabled ? "" : " (disabled)", item.checked ? " (checked)" : "");
+	std::fflush(stdout);
+}
+
+// As a click on the item, after which the driver applies focus changes.
+void choose(const std::string &label)
+{
+	if (!KdxMenuChoose(label))
+		AG_FatalErrorV("KDX", ("no enabled menu item " + label).c_str());
+	AG_WindowProcessQueued();
+}
+
+std::string intoHere(const FileBrowser &f, const char *command, const char *tail = "")
+{
+	return std::string(command) + " into \"" + f.folderTitle(*f.path) + "\"" + tail;
+}
+
+std::string localFolder()
+{
+	const char *home = std::getenv("HOME");
+	return std::string(home != nullptr ? home : ".") + "/kdx-fileops";
+}
+
+// For the chooser: a file, a hidden one, a folder and one that cannot be read.
+void makeLocalFiles()
+{
+	const std::string dir = localFolder();
+	for (const char *sub : {"", "/sub folder", "/locked"})
+		mkdir((dir + sub).c_str(), 0755);
+	chmod((dir + "/locked").c_str(), 0);
+	for (const char *file : {"/upload-me.txt", "/.hidden"}) {
+		if (std::FILE *out = std::fopen((dir + file).c_str(), "w")) {
+			std::fputs("Uploaded by the fileops script.\n", out);
+			std::fclose(out);
+		}
+	}
+}
+
+// What the test server cannot list: aliases and a drop box. Not from the network.
+void showEveryKind(FileBrowser &f)
+{
+	kdx::DirListing listing{*f.requested, {}, ""};
+	const struct {
+		const char *name;
+		bool isDir, isAlias;
+	} kinds[] = {
+	    {"folder", true, false},        {"uploads [UL]", true, false},
+	    {"drop box [DB]", true, false}, {"alias to a folder", true, true},
+	    {"file.txt", false, false},     {"alias to a file", false, true},
+	};
+	for (const auto &k : kinds) {
+		kdx::DirEntry e;
+		e.name = k.name;
+		e.isDir = k.isDir;
+		e.isAlias = k.isAlias;
+		e.size = k.isDir ? 0 : 1234;
+		listing.entries.push_back(e);
+	}
+	f.apply(listing);
+}
+
+void showAliasInfo(App &app)
+{
+	kdx::FileInfo info;
+	info.path = {"downloads", "alias to a folder"};
+	info.entry.name = "alias to a folder";
+	info.entry.isDir = true;
+	info.entry.isAlias = true;
+	app.fileInfo.apply(info);
+}
+
+// Users in colours and with icons that kdx-cli cannot set. Not from the network.
+void showEveryColour(App &app)
+{
+	const struct {
+		const char *name;
+		std::uint32_t text, background;
+	} looks[] = {
+	    {"white on red", 0xffffff, 0x9c1f14}, {"black on white", 0x000000, 0xffffff},
+	    {"white on black", 0xffffff, 0x000000}, {"yellow on blue", 0xf7ce46, 0x1c3c9c},
+	    {"no icon", 0x000000, 0xffcc00},
+	};
+	kdx::UserListChanged change;
+	std::uint32_t id = 100;
+	for (const auto &l : looks) {
+		kdx::User u;
+		u.id = id++;
+		u.name = l.name;
+		u.foreground = l.text;
+		u.background = l.background;
+		if (u.name != "no icon")
+			for (int i = 0; i < kdx::kUserIconSide * kdx::kUserIconSide; i++)
+				u.icon.push_back(((i / kdx::kUserIconSide + i) / 4) % 2 ? l.text : l.background);
+		change.users.push_back(u);
+	}
+	app.users.apply(change);
+}
+
+void clickLocalEntry(LocalChooser &c, const std::string &name)
+{
+	for (std::size_t i = 0; i < c.entries.size(); i++) {
+		if (c.entries[i].name == name) {
+			KdxListScrollTo(c.list, static_cast<int>(i));
+			clickRow(c.list, static_cast<int>(i));
+			return;
+		}
+	}
+	AG_FatalErrorV("KDX", ("no local entry " + name).c_str());
+}
+
+// The address book file without the passwords.
+void printBook(const App &app, const char *when)
+{
+	std::printf("address book %s:\n", when);
+	std::FILE *in = std::fopen(app.book().file().c_str(), "r");
+	char line[512];
+	while (in != nullptr && std::fgets(line, sizeof line, in) != nullptr)
+		if (std::strncmp(line, "password=", 9) != 0)
+			std::printf("  %s", line);
+	if (in != nullptr)
+		std::fclose(in);
+	std::fflush(stdout);
+}
+
+void typeAddress(App &app, const std::string &address)
+{
+	AG_TextboxClearString(app.connectWindow.address);
+	type(address.c_str());
+}
+
+// A right click on a block of the File Transfers, or a left one.
+void clickBlock(KdxTransferList *list, int index, AG_MouseButton which = AG_MOUSE_LEFT)
+{
+	const AG_Rect r = KdxTransferListBlockRect(list, index);
+	moveTo(list->wid.rView.x1 + r.x + 60, list->wid.rView.y1 + r.y + r.h / 2);
+	button(AG_DRIVER_MOUSE_BUTTON_DOWN, which);
+	button(AG_DRIVER_MOUSE_BUTTON_UP, which);
+}
+
+std::string homePath(const char *name)
+{
+	const char *home = std::getenv("HOME");
+	return std::string(home != nullptr ? home : ".") + "/" + name;
+}
+
+// A file of size bytes in $HOME, made sparse.
+std::string scratchFile(const char *name, long size)
+{
+	const std::string path = homePath(name);
+	if (std::FILE *out = std::fopen(path.c_str(), "wb")) {
+		std::fseek(out, size - 1, SEEK_SET);
+		std::fputc(0, out);
+		std::fclose(out);
+	}
+	return path;
+}
+
+void openPrivateMessageTo(App &app, const std::string &name)
+{
+	for (const kdx::User &u : app.users.shown) {
+		if (u.name == name) {
+			app.openPrivateMessage(u);
+			return;
+		}
+	}
+	AG_FatalErrorV("KDX", ("no user " + name).c_str());
+}
+
 struct Step {
 	const char *name;
 	std::function<void()> action;
 	Uint32 settleMs = 300;
 };
 
+// A login to the test server takes about a second on the G5.
+constexpr Uint32 kLogin = 3000;
+
 std::vector<Step> steps(App &app, const std::string &script)
 {
 	FileBrowser &f = app.files;
+	AG_Window *toolbar = app.toolbar.window;
+	const std::string address = app.options().scriptAddress;
 	if (script == "browse")
 		return {
-		    {"start", [] {}},
-		    {"select", [&f] { clickRow(f.list, 7); }},
-		    {"open-button", [&f] { press(f.window, "Open"); }},
-		    {"double-click", [&f] { clickRow(f.list, 1); clickRow(f.list, 1); }},
-		    {"up", [&f] { press(f.window, "Up"); }},
-		    {"download", [&f] { clickRow(f.list, 3); press(f.window, "Download"); }, 1500},
+		    {"start", [] {}, kLogin},
+		    {"select", [&f] { clickEntry(f, "downloads"); }},
+		    {"return-opens", [] { key(AG_KEY_RETURN, '\r'); }},
+		    {"double-click", [&f] { clickEntry(f, "mac"); clickEntry(f, "mac"); }},
+		    {"parent", [&f] { press(f.window, "Parent"); }},
+		    {"download", [&f] { clickEntry(f, "index.html"); press(f.window, "Download"); }, 1500},
 		    {"refresh", [&f] { press(f.window, "Refresh"); }},
-		    {"up-to-root", [&f] { press(f.window, "Up"); }},
+		    {"parent-to-root", [&f] { press(f.window, "Parent"); }},
+		    {"cyrillic", [&f] { clickEntry(f, "hotline and kdx archive"); key(AG_KEY_RETURN, '\r'); }},
+		};
+	// With an account that may change files: --login admin on the test server.
+	if (script == "fileops")
+		return {
+		    {"start", [] { makeLocalFiles(); }, kLogin},
+		    {"menu-on-file", [&f] { contextOnEntry(f, "readme.txt"); }},
+		    {"create-prompt",
+		     [&f] {
+			     contextOnEmpty(f.list);
+			     printMenu("on the empty area");
+			     choose("Create Folder...");
+			     type("fileops test");
+		     }},
+		    {"created", [] { key(AG_KEY_RETURN, '\r'); }, 1000},
+		    {"refused",
+		     [&f] {
+			     contextOnEmpty(f.list);
+			     choose("Create Folder...");
+			     type("downloads");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1000},
+		    {"rename-prompt",
+		     [&f] {
+			     key(AG_KEY_ESCAPE);
+			     contextOnEntry(f, "fileops test", true);
+			     printMenu("on a folder, with Control");
+			     choose("Rename...");
+		     }},
+		    {"rename-typed", [] { type("fileops renamed"); }},
+		    {"renamed", [&app] { press(app.prompt.window, "Rename"); }, 1000},
+		    {"upload-folder",
+		     [&f] {
+			     contextOnEmpty(f.list);
+			     choose("Create Folder...");
+			     type("--- Uploads --- [UL]");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1000},
+		    {"upload-folder-prompt",
+		     [&f] {
+			     contextOnEntry(f, "--- Uploads --- [UL]");
+			     choose("Rename...");
+		     }},
+		    {"upload-folder-renamed",
+		     [] {
+			     type("Incoming");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1000},
+		    {"chooser",
+		     [&f] {
+			     contextOnEmpty(f.list);
+			     choose(intoHere(f, "Upload", "..."));
+		     }},
+		    {"chooser-folder",
+		     [&app] {
+			     clickLocalEntry(app.localChooser, "kdx-fileops");
+			     clickLocalEntry(app.localChooser, "kdx-fileops");
+		     }},
+		    {"chooser-unreadable",
+		     [&app] {
+			     clickLocalEntry(app.localChooser, "locked");
+			     clickLocalEntry(app.localChooser, "locked");
+		     }},
+		    {"uploaded",
+		     [&app] {
+			     key(AG_KEY_ESCAPE);
+			     clickLocalEntry(app.localChooser, "upload-me.txt");
+			     press(app.localChooser.window, "Upload");
+		     },
+		     2000},
+		    {"marked",
+		     [&f] {
+			     contextOnEntry(f, "upload-me.txt");
+			     printMenu("on a file");
+			     choose("Select for Move/Alias");
+			     contextOnEmpty(f.list);
+			     printMenu("on the empty area of the same folder");
+			     KdxMenuClose();
+		     }},
+		    {"folder-opened",
+		     [&f] {
+			     clickEntry(f, "fileops renamed");
+			     clickEntry(f, "fileops renamed");
+		     },
+		     1000},
+		    {"moved",
+		     [&f] {
+			     contextOnEmpty(f.list);
+			     printMenu("on the empty area of another folder");
+			     choose(intoHere(f, "Move"));
+		     },
+		     1000},
+		    {"parent",
+		     [&f] {
+			     contextOnEntry(f, "upload-me.txt");
+			     choose("Select for Move/Alias");
+			     press(f.window, "Parent");
+		     },
+		     1000},
+		    {"alias-made",
+		     [&f] {
+			     contextOnEmpty(f.list);
+			     choose(intoHere(f, "Alias"));
+		     },
+		     1000},
+		    {"info",
+		     [&f] {
+			     contextOnEntry(f, "upload-me.txt");
+			     choose("Get Info");
+		     },
+		     1000},
+		    {"info-renamed",
+		     [&app] {
+			     AG_TextboxClearString(app.fileInfo.name);
+			     type("alias of upload");
+			     press(app.fileInfo.window, "Save");
+		     },
+		     1000},
+		    {"every-kind", [&f] { showEveryKind(f); }},
+		    {"alias-info", [&app] { showAliasInfo(app); }},
+		    {"refreshed",
+		     [&f] {
+			     key(AG_KEY_ESCAPE);
+			     press(f.window, "Refresh");
+		     },
+		     1000},
+		    {"listing-failed", [&f] { f.openPath({"no such folder"}); }, 1000},
+		    {"name-pasted",
+		     [&app, &f] {
+			     key(AG_KEY_ESCAPE);
+			     contextOnEntry(f, "readme.txt");
+			     choose("Copy Name To Clipboard");
+			     app.showChat();
+			     clickOn(app.chat.input);
+			     command(SDL_SCANCODE_V);
+		     }},
+		    {"double-click-downloads",
+		     [&app, &f] {
+			     AG_TextboxClearString(app.chat.input);
+			     app.showTransfers();
+			     app.showFileBrowser();
+			     clickEntry(f, "readme.txt");
+			     clickEntry(f, "readme.txt");
+		     },
+		     1500},
+		    {"downloads",
+		     [&f] {
+			     clickEntry(f, "downloads");
+			     clickEntry(f, "downloads");
+		     },
+		     1000},
+		    {"mac",
+		     [&f] {
+			     clickEntry(f, "mac");
+			     clickEntry(f, "mac");
+		     },
+		     1000},
+		    {"path-chosen",
+		     [&f] {
+			     clickOn(f.pathPopup);
+			     printMenu("of the path");
+			     choose("downloads");
+		     },
+		     1000},
+		    {"root", [&f] { press(f.window, "Parent"); }, 1000},
+		    {"delete-asks",
+		     [&f] {
+			     contextOnEntry(f, "alias of upload");
+			     printMenu("on an alias");
+			     choose("Delete");
+		     }},
+		    {"delete-cancelled", [&app] { press(app.confirm.window, "Cancel"); }, 1000},
+		    {"deleted",
+		     [&f] {
+			     contextOnEntry(f, "alias of upload");
+			     choose("Delete");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1000},
+		    {"folder-asks",
+		     [&f] {
+			     contextOnEntry(f, "fileops renamed");
+			     choose("Delete");
+		     }},
+		    {"folder-deleted", [] { key(AG_KEY_RETURN, '\r'); }, 1000},
+		    {"upload-folder-deleted",
+		     [&f] {
+			     contextOnEntry(f, "Incoming [UL]");
+			     choose("Delete");
+			     key(AG_KEY_RETURN, '\r');
+			     chmod((localFolder() + "/locked").c_str(), 0755);
+		     },
+		     1000},
+		};
+	// With a second user online.
+	if (script == "users")
+		return {
+		    {"start", [&app] { app.showUserList(); }, kLogin},
+		    {"select",
+		     [&app] {
+			     for (const kdx::User &u : app.users.shown)
+				     std::printf("user %u \"%s\" text %06x background %06x icon %zu pixels\n",
+				                 static_cast<unsigned>(u.id), u.name.c_str(),
+				                 static_cast<unsigned>(u.foreground),
+				                 static_cast<unsigned>(u.background), u.icon.size());
+			     std::fflush(stdout);
+			     clickRow(app.users.list, 0);
+		     }},
+		    {"double-click",
+		     [&app] {
+			     clickRow(app.users.list, 1);
+			     clickRow(app.users.list, 1);
+		     }},
+		    {"context",
+		     [&app] {
+			     contextOnRow(app.users.list, 0);
+			     printMenu("on a user");
+			     choose("Private Message...");
+		     }},
+		    {"context-control",
+		     [&app] {
+			     contextOnRow(app.users.list, 1, true);
+			     printMenu("on a user, with Control");
+			     KdxMenuClose();
+		     }},
+		    {"context-empty",
+		     [&app] {
+			     contextOnEmpty(app.users.list);
+			     printMenu("on the empty area");
+		     }},
+		    {"every-colour",
+		     [&app] {
+			     showEveryColour(app);
+			     clickRow(app.users.list, 1);
+		     }},
+		    {"selected-on-black", [&app] { clickRow(app.users.list, 2); }},
 		};
 	if (script == "list")
 		return {
-		    {"start", [] {}},
+		    {"start", [] {}, kLogin},
 		    {"wheel-down",
 		     [&f] {
 			     clickRow(f.list, 2);
@@ -194,46 +749,129 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     moveTo(f.list->bar->wid.rView.x1 + 7, f.list->bar->wid.rView.y1 + 20);
 			     dragBy(0, 100);
 		     }},
-		    {"root", [&f] { f.openPath("/"); }},
-		    {"return-opens", [&f] { clickRow(f.list, 7); key(AG_KEY_RETURN, '\r'); }},
+		    {"root", [&f] { f.openPath({}); }, 1000},
+		    {"return-opens", [&f] { clickEntry(f, "downloads"); key(AG_KEY_RETURN, '\r'); }},
 		};
 	if (script == "news")
 		return {
-		    {"open", [&app] { press(app.toolbar.window, "News"); }},
-		    {"message", [&app] { clickRow(app.news.messageList, 0); }},
-		    {"other-group", [&app] { clickRow(app.news.groupList, 1); }},
+		    {"start", [] {}, kLogin},
+		    {"open", [&app] { press(app.toolbar.window, "News"); }, 1000},
+		    {"message", [&app] { clickRow(app.news.messageList, 0); }, 1000},
+		    {"other-group", [&app] { clickRow(app.news.groupList, 1); }, 1000},
 		    {"key-in-messages",
 		     [&app] {
 			     clickRow(app.news.messageList, 0);
 			     key(AG_KEY_DOWN);
-		     }},
+		     },
+		     1000},
 		};
+	// With --login admin the upload is allowed; as guest it fails.
 	if (script == "transfers")
 		return {
+		    {"start", [] {}, kLogin},
 		    {"open", [&app] { press(app.toolbar.window, "File Transfers"); }},
-		    {"running",
+		    {"running", [&f] { clickEntry(f, "footage.mov"); press(f.window, "Download"); }, 1500},
+		    {"second", [&f] { clickEntry(f, "KDXClient.sit"); press(f.window, "Download"); }, 1500},
+		    {"context-menu", [&app] { clickBlock(app.transfers.list, 0, AG_MOUSE_RIGHT); }},
+		    {"cancel", [] { choose("Cancel Transfer"); }, 1000},
+		    {"delete-removes", [&app] { clickBlock(app.transfers.list, 0); key(AG_KEY_DELETE); }},
+		    {"upload", [&f] { f.client.upload(scratchFile("upload test.bin", 3 << 20), {}); }, 3000},
+		    {"failed",
 		     [&f] {
-			     clickRow(f.list, 0);
-			     key(AG_KEY_END);
-			     press(f.window, "Download");
+			     f.client.download({"no such file.bin"}, homePath("no such file.bin"));
 		     },
 		     1500},
-		    {"finished", [] {}, 9000},
+		    {"third", [&f] { clickEntry(f, "readme.txt"); press(f.window, "Download"); }, 1500},
+		    {"scrolled-up",
+		     [&app] {
+			     clickBlock(app.transfers.list, 3);
+			     for (int i = 0; i < 3; i++)
+				     button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_WHEELUP);
+		     }},
+		    {"clear-finished",
+		     [&app] {
+			     clickBlock(app.transfers.list, 0, AG_MOUSE_RIGHT);
+			     choose("Clear Finished");
+		     }},
+		};
+	if (script == "greeting")
+		return {
+		    {"start", [] {}, kLogin},
+		    {"wheel",
+		     [&app] {
+			     clickOn(app.greeting.text);
+			     for (int i = 0; i < 2; i++)
+				     button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_WHEELDOWN);
+		     }},
+		    {"narrower",
+		     [&app] {
+			     const AG_Rect2 &r = AGWIDGET(app.greeting.window)->rView;
+			     moveTo(r.x2 - 3, r.y2 - 3);
+			     dragBy(-170, 0);
+		     }},
+		    {"type-in-chat", [&app] { clickOn(app.chat.input); type("typed before "); }},
+		    {"disconnect", [&app] { app.disconnect(); }, 1000},
+		    {"connect-named",
+		     [&app] {
+			     app.showConnect();
+			     clickOn(app.connectWindow.name);
+			     type("Second Name");
+		     }},
+		    // The chat gets the keys back when the Connect window closes.
+		    {"reconnect", [] { key(AG_KEY_RETURN, '\r'); }, kLogin},
+		    {"typing-goes-on", [] { type("and after"); }},
+		    {"close", [&app] { clickBox(app.greeting.window, KdxTitlebar::CloseBox); }},
+		};
+	// Beside kdx-cli: alice and bob each send a message, carol only listens.
+	if (script == "messages")
+		return {
+		    {"start", [] {}, kLogin},
+		    {"incoming", [] {}, 5000},
+		    {"open-button", [toolbar] { press(toolbar, "Messages (1)"); }},
+		    {"reply", [] { type("hi alice"); key(AG_KEY_RETURN, '\r'); }, 1000},
+		    {"other-incoming", [] {}, 6000},
+		    {"select-other", [&app] { clickRow(app.privateMessages.list, 1); }},
+		    {"from-user-list",
+		     [&app] {
+			     openPrivateMessageTo(app, "carol");
+			     type("hello carol");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1000},
+		    {"chat-has-none", [&app] { app.showChat(); }},
+		    {"offline",
+		     [&app] {
+			     app.disconnect();
+			     app.showMessages();
+			     type("are you there?");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1000},
+		    {"connect-window", [toolbar] { press(toolbar, "Connect..."); }},
+		    {"reconnect", [] { key(AG_KEY_RETURN, '\r'); }, kLogin},
+		    {"conversations-dropped", [&app] { app.showMessages(); }},
 		};
 	if (script == "chat")
 		return {
-		    {"start", [&app] { app.showChat(); }},
+		    {"start", [&app] { app.showChat(); }, kLogin},
 		    {"type", [&app] { clickOn(app.chat.input); type("hello there"); }},
-		    {"return-sends", [] { key(AG_KEY_RETURN, '\r'); }},
+		    {"return-sends", [] { key(AG_KEY_RETURN, '\r'); }, 1000},
 		    {"send-button",
 		     [&app] {
 			     clickOn(app.chat.input);
 			     type("sent with the button");
 			     press(app.chat.window, "Send");
+		     },
+		     1000},
+		    {"disconnect", [toolbar] { disconnectByMenu(toolbar); }, 1000},
+		    {"send-offline",
+		     [&app] {
+			     clickOn(app.chat.input);
+			     type("nobody hears this");
+			     key(AG_KEY_RETURN, '\r');
 		     }},
-		    {"incoming", [] {}, 9000},
-		    {"disconnect", [&app] { press(app.toolbar.window, "Connect..."); }},
-		    {"reconnect", [&app] { press(app.toolbar.window, "Connect..."); }},
+		    {"connect-window", [toolbar] { press(toolbar, "Connect..."); }},
+		    {"reconnect", [] { key(AG_KEY_RETURN, '\r'); }, kLogin},
 		};
 	if (script == "clipboard")
 		return {
@@ -253,6 +891,224 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     sdlKey(SDL_KEYUP, SDL_SCANCODE_V);
 		     }},
 		};
+	// For any server: nothing here depends on its contents.
+	if (script == "real")
+		return {
+		    {"start", [] {}, kLogin},
+		    {"first-folder",
+		     [&f] {
+			     selectFirst(f, true);
+			     clickRow(f.list, KdxListSelected(f.list));
+			     clickRow(f.list, KdxListSelected(f.list));
+		     },
+		     1500},
+		    {"parent", [&f] { press(f.window, "Parent"); }, 1500},
+		    {"download",
+		     [&app, &f] {
+			     app.showTransfers();
+			     selectFirst(f, false);
+			     press(f.window, "Download");
+		     },
+		     3000},
+		    {"chat",
+		     [&app] {
+			     app.showChat();
+			     clickOn(app.chat.input);
+			     type("hello from kdx-agar");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1500},
+		    {"news", [&app] { press(app.toolbar.window, "News"); }, 1500},
+		    {"news-message", [&app] { clickRow(app.news.messageList, 0); }, 1500},
+		    {"incoming", [] {}, 12000},
+		    {"disconnect", [toolbar] { disconnectByMenu(toolbar); }, 1500},
+		    {"chat-offline",
+		     [&app] {
+			     app.showChat();
+			     clickOn(app.chat.input);
+			     type("nobody hears this");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     1500},
+		};
+	// The rest start with nothing connected.
+	if (script == "connect")
+		return {
+		    {"start", [] {}},
+		    {"connect-window", [toolbar] { press(toolbar, "Connect..."); }},
+		    {"typed", [address] { type(address.c_str()); }},
+		    {"return-connects", [] { key(AG_KEY_RETURN, '\r'); }, kLogin},
+		    {"disconnect", [toolbar] { disconnectByMenu(toolbar); }, 1000},
+		    {"window-again", [toolbar] { press(toolbar, "Connect..."); }},
+		    {"escape-cancels", [] { key(AG_KEY_ESCAPE); }},
+		};
+	if (script == "connect-fail")
+		return {
+		    {"nobody-listens",
+		     [&app, toolbar] {
+			     press(toolbar, "Connect...");
+			     typeAddress(app, "127.0.0.1:1");
+			     key(AG_KEY_RETURN, '\r');
+		     },
+		     2000},
+		    {"escape-closes", [] { key(AG_KEY_ESCAPE); }},
+		    {"unreadable",
+		     [&app, toolbar] {
+			     press(toolbar, "Connect...");
+			     typeAddress(app, "host:99999");
+			     key(AG_KEY_RETURN, '\r');
+		     }},
+		    // The Connect window must not take the Return for itself.
+		    {"return-closes-message", [] { key(AG_KEY_RETURN, '\r'); }},
+		    {"escape-closes-connect", [] { key(AG_KEY_ESCAPE); }},
+		};
+	if (script == "addressbook")
+		return {
+		    {"open", [toolbar] { press(toolbar, "Address Book"); }},
+		    {"new",
+		     [&app, address] {
+			     press(app.addressBook.window, "New");
+			     type("Test Server");
+			     clickOn(app.bookmarkWindow.address);
+			     type(address.c_str());
+		     }},
+		    {"saved", [&app] { press(app.bookmarkWindow.window, "Save"); }},
+		    {"edit",
+		     [&app] {
+			     clickRow(app.addressBook.list, 0);
+			     press(app.addressBook.window, "Edit");
+			     clickOn(app.bookmarkWindow.name);
+			     key(AG_KEY_END);
+			     type(" renamed");
+		     }},
+		    {"return-saves", [] { key(AG_KEY_RETURN, '\r'); }},
+		    {"double-click-connects",
+		     [&app] {
+			     clickRow(app.addressBook.list, 0);
+			     clickRow(app.addressBook.list, 0);
+		     },
+		     kLogin},
+		    {"disconnect",
+		     [&app, toolbar] {
+			     printBook(app, "after the login");
+			     disconnectByMenu(toolbar);
+		     },
+		     1000},
+		    {"delete",
+		     [&app] {
+			     app.showAddressBook();
+			     clickRow(app.addressBook.list, 0);
+			     press(app.addressBook.window, "Delete");
+		     }},
+		    {"empty-name",
+		     [&app] {
+			     printBook(app, "after the delete");
+			     press(app.addressBook.window, "New");
+			     press(app.bookmarkWindow.window, "Save");
+		     }},
+		};
+	if (script == "menus") {
+		KdxList *book = app.addressBook.list;
+		return {
+		    {"commands", [toolbar] { press(toolbar, "Commands"); }},
+		    {"escape-closes", [] { key(AG_KEY_ESCAPE); }},
+		    {"arrow-keys",
+		     [toolbar] {
+			     press(toolbar, "Commands");
+			     for (int i = 0; i < 5; i++)
+				     key(AG_KEY_DOWN);
+			     key(AG_KEY_UP);
+		     }},
+		    {"return-chooses", [] { key(AG_KEY_RETURN, '\r'); }},
+		    {"pointer-chooses",
+		     [toolbar] {
+			     press(toolbar, "Commands");
+			     clickMenuItem("Chat");
+		     }},
+		    {"hover",
+		     [toolbar] {
+			     press(toolbar, "Commands");
+			     AG_Rect r;
+			     KdxMenuItemRect("News", &r);
+			     const AG_Rect2 &m = AGWIDGET(KdxMenuWidget())->rView;
+			     moveTo(m.x1 + r.x + 30, m.y1 + r.y + r.h / 2);
+		     }},
+		    {"disabled-click", [] { clickMenuItem("(not connected)"); }},
+		    {"click-outside",
+		     [&app] {
+			     const AG_Rect2 &r = AGWIDGET(app.transfers.window)->rView;
+			     moveTo(r.x1 + 200, r.y2 - 30);
+			     click();
+		     }},
+		    {"button-toggles",
+		     [toolbar] {
+			     press(toolbar, "Commands");
+			     press(toolbar, "Commands");
+		     }},
+		    {"empty-area",
+		     [toolbar, book] {
+			     press(toolbar, "Address Book");
+			     rightClickEmpty(book);
+		     }},
+		    {"new-bookmark",
+		     [&app, address] {
+			     clickMenuItem("New Bookmark...");
+			     type("Test Server");
+			     clickOn(app.bookmarkWindow.address);
+			     type(address.c_str());
+		     }},
+		    {"saved", [&app] { press(app.bookmarkWindow.window, "Save"); }},
+		    {"row", [book] { rightClickRow(book, 0); }},
+		    {"second-menu", [toolbar] { press(toolbar, "Commands"); }},
+		    {"replaced-by-context", [book] { rightClickEmpty(book); }},
+		    {"control-click-row",
+		     [book] {
+			     key(AG_KEY_ESCAPE);
+			     const AG_Rect r = KdxListRowRect(book, 0);
+			     controlClickAt(book, r.x + 40, r.y + r.h / 2);
+		     }},
+		    {"edit-chosen", [] { clickMenuItem("Edit..."); }},
+		    {"control-click-empty",
+		     [book] {
+			     key(AG_KEY_ESCAPE);
+			     controlClickAt(book, 60, AGWIDGET(book)->h - 20);
+		     }},
+		    {"connect-chosen",
+		     [book] {
+			     key(AG_KEY_ESCAPE);
+			     rightClickRow(book, 0);
+			     clickMenuItem("Connect");
+		     }},
+		    {"return-connects", [] { key(AG_KEY_RETURN, '\r'); }, kLogin},
+		    {"connected", [toolbar] { press(toolbar, "Commands"); }},
+		    {"disconnect-chosen", [] { clickMenuItem("Disconnect"); }, 1000},
+		    {"over-other-window",
+		     [toolbar, book] {
+			     press(toolbar, "News");
+			     rightClickRow(book, 0);
+		     }},
+		    {"screen-edge",
+		     [&app, book] {
+			     key(AG_KEY_ESCAPE);
+			     const AG_Rect2 &r = titlebar(app.addressBook.window)->wid.rView;
+			     moveTo(r.x1 + 60, r.y1 + 9);
+			     dragBy(920, 750);
+			     rightClickRow(book, 0, 100);
+		     }},
+		    {"taller-than-screen",
+		     [toolbar] {
+			     key(AG_KEY_ESCAPE);
+			     std::vector<KdxMenuItem> items;
+			     for (int i = 1; i <= 80; i++) {
+				     const std::string label = "Item " + std::to_string(i);
+				     items.push_back({label, [] {}, i % 4 != 0, i == 2});
+			     }
+			     KdxMenuPopup(findButton(toolbar, "Commands"), 0, 0, std::move(items));
+		     }},
+		    {"quit-with-menu-open", [] { command(SDL_SCANCODE_Q); }},
+		    {"still-running", [] {}},
+		};
+	}
 	if (script == "quit")
 		return {
 		    {"start", [] {}},
@@ -262,6 +1118,12 @@ std::vector<Step> steps(App &app, const std::string &script)
 	if (script == "windows")
 		return {
 		    {"start", [] {}},
+		    {"opened-by-toolbar",
+		     [toolbar] {
+			     press(toolbar, "User List");
+			     press(toolbar, "Chat");
+			     press(toolbar, "File Browser");
+		     }},
 		    {"focus-by-body-click",
 		     [&app] {
 			     const AG_Rect2 &r = AGWIDGET(app.chat.window)->rView;
@@ -270,7 +1132,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 		     }},
 		    {"close-hides",
 		     [&f] { clickBox(f.window, KdxTitlebar::CloseBox); }},
-		    {"toolbar-shows", [&app] { press(app.toolbar.window, "File Browser"); }},
+		    {"toolbar-shows", [toolbar] { press(toolbar, "File Browser"); }},
 		    {"zoom", [&f] { clickBox(f.window, KdxTitlebar::ZoomBox); }},
 		    {"unzoom", [&f] { clickBox(f.window, KdxTitlebar::ZoomBox); }},
 		    {"resize",
@@ -291,8 +1153,16 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     moveTo(r.x1 + 60, r.y1 + 9);
 			     dragBy(120, -80);
 		     }},
-		    {"close-main-quits",
-		     [&app] { clickBox(app.toolbar.window, KdxTitlebar::CloseBox); }},
+		    {"empty-windows",
+		     [&app, &f, toolbar] {
+			     press(f.window, "Refresh");
+			     press(f.window, "Download");
+			     press(toolbar, "News");
+			     press(app.news.window, "Refresh");
+			     press(toolbar, "File Transfers");
+			     press(toolbar, "Address Book");
+		     }},
+		    {"close-main-quits", [toolbar] { clickBox(toolbar, KdxTitlebar::CloseBox); }},
 		};
 	return {};
 }

@@ -13,11 +13,11 @@ Toolbar::Toolbar(App &app)
 	const struct {
 		const char *label;
 		AG_EventFn fn;
-	} commands[] = {
-	    {"Commands", nullptr},
-	    {"Connect...", call<&App::toggleConnection>},
-	    {"Address Book", nullptr},
-	    {"Messages", nullptr},
+	} entries[] = {
+	    {"Commands", call<&App::showCommands>},
+	    {"Connect...", call<&App::showConnect>},
+	    {"Address Book", call<&App::showAddressBook>},
+	    {"Messages", call<&App::showMessages>},
 	    {"File Transfers", call<&App::showTransfers>},
 	    {"File Browser", call<&App::showFileBrowser>},
 	    {"Chat", call<&App::showChat>},
@@ -25,14 +25,26 @@ Toolbar::Toolbar(App &app)
 	    {"User List", call<&App::showUserList>},
 	    {"Exit", call<&App::quit>},
 	};
-	for (const auto &c : commands)
-		makeButton(buttons, c.label, c.fn, &app);
+	for (const auto &c : entries) {
+		AG_Button *b = makeButton(buttons, c.label, c.fn, &app);
+		if (c.fn == call<&App::showCommands>)
+			commands = b;
+		if (c.fn == call<&App::showMessages>)
+			messages = b;
+	}
 
-	status = AG_LabelNewS(body, AG_LABEL_HFILL, "not connected");
+	status = KdxStatusLineNew(body);
 	placeWindow(window, 10, 10, 162, -1);
 }
 
-void Toolbar::setStatus(const std::string &text)
+void Toolbar::showStatus(bool connecting, int connections, int transfers)
 {
-	setLabel(status, text);
+	KdxStatusLineSet(status, connecting ? "connecting..." : "", connections, transfers);
+}
+
+void Toolbar::setUnread(int count)
+{
+	const std::string label = count > 0 ? "Messages (" + std::to_string(count) + ")" : "Messages";
+	if (label != messages->label)
+		AG_ButtonTextS(messages, label.c_str());
 }

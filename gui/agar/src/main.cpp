@@ -13,24 +13,40 @@
 
 static void usage(FILE *to)
 {
-	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR] [--path REMOTE_DIR]\n"
+	std::fputs("usage: kdx-agar [--server HOST[:PORT]] [--login NAME] [--password TEXT]\n"
+	           "                [--name NAME] [--address-book FILE] [--driver SPEC]\n"
+	           "                [--assets DIR] [--path REMOTE_DIR]\n"
 	           "                [--shot FILE | --bench FRAMES] [--after MS]\n"
-	           "                [--script NAME [--shot-dir DIR]]\n", to);
+	           "                [--script NAME [--shot-dir DIR] [--script-address ADDRESS]]\n"
+	           "--server connects at start. An IPv6 address with a port goes in brackets:\n"
+	           "[::1]:10700. The default port is 10700, the default login guest.\n",
+	           to);
 }
 
 static bool parse(int argc, char *argv[], Options &o)
 {
+	const char *server = nullptr;
 	for (int i = 1; i < argc; i++) {
 		const std::string arg = argv[i];
 		if (i + 1 == argc)
 			return false;
 		const char *value = argv[++i];
-		if (arg == "--driver")
+		if (arg == "--server")
+			server = value;
+		else if (arg == "--login")
+			o.server.login = value;
+		else if (arg == "--password")
+			o.server.password = value;
+		else if (arg == "--name")
+			o.server.name = value;
+		else if (arg == "--address-book")
+			o.addressBook = value;
+		else if (arg == "--driver")
 			o.driver = value;
 		else if (arg == "--assets")
 			o.assets = value;
 		else if (arg == "--path")
-			o.path = value;
+			o.path = kdx::parsePath(value);
 		else if (arg == "--shot")
 			o.shot = value;
 		else if (arg == "--after")
@@ -39,12 +55,14 @@ static bool parse(int argc, char *argv[], Options &o)
 			o.script = value;
 		else if (arg == "--shot-dir")
 			o.shotDir = value;
+		else if (arg == "--script-address")
+			o.scriptAddress = value;
 		else if (arg == "--bench")
 			o.bench = std::atoi(value);
 		else
 			return false;
 	}
-	return true;
+	return server == nullptr || kdx::parseAddress(server, o.server);
 }
 
 int main(int argc, char *argv[])

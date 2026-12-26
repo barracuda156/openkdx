@@ -1,5 +1,7 @@
 #include "kdx_list.hpp"
 
+#include "kdx_text.hpp"
+
 #include <algorithm>
 #include <utility>
 
@@ -8,6 +10,7 @@ constexpr int kBarWidth = 14;
 constexpr int kTextInset = 3;
 constexpr int kWheelRows = 3;
 constexpr int kPreferredRows = 7;
+constexpr int kIconGap = 4;
 
 struct KdxList::State {
 	struct Column {
@@ -24,16 +27,31 @@ struct KdxList::State {
 
 	std::vector<Column> columns;
 	std::vector<KdxListRow> rows;
+	std::vector<KdxListLook> looks;
 	std::vector<RenderedRow> rendered; // row n is cached in slot n % size
+	std::vector<int> icons;            // mapped surfaces
+	int iconWidth = 0;                 // the widest icon's, kept free in every row
 	int selected = -1;
 	int rowHeight = 1;
+	int leastRowHeight = 0;
+	bool header = true;
 	int lastClickRow = -1;
 	Uint32 lastClickTime = 0;
 };
 
+static int fontRowHeight(const KdxList *l)
+{
+	return AGWIDGET_FONT(l)->lineskip + 4;
+}
+
 static int headerHeight(const KdxList *l)
 {
-	return l->state->rowHeight + 1; // with the line below
+	return l->state->header ? fontRowHeight(l) + 1 : 0; // with the line below
+}
+
+static int rowHeightOf(const KdxList *l)
+{
+	return std::max(fontRowHeight(l), l->state->leastRowHeight);
 }
 
 AG_Rect KdxListRowRect(const KdxList *l, int row)
@@ -68,56 +86,55 @@ static void dropRendered(KdxList *l)
 		dropSurface(l, c.surface);
 }
 
-// The first line of the text, shortened to the width.
-static std::string fitted(const std::string &text, int width)
-{
-	const std::string s = text.substr(0, text.find('\n'));
-	const auto fits = [width](const std::string &candidate) {
-		int w, h;
-		AG_TextSize(candidate.c_str(), &w, &h);
-		return w <= width;
-	};
-	const auto insideChar = [&s](std::size_t i) { return (s[i] & 0xc0) == 0x80; };
-	if (fits(s))
-		return s;
-
-	std::size_t good = 0, bad = s.size();
-	while (bad - good > 1) {
-		std::size_t mid = good + (bad - good) / 2;
-		while (mid > good && insideChar(mid))
-			mid--;
-		if (mid == good) {
-			for (mid = good + 1; mid < bad && insideChar(mid);)
-				mid++;
-			if (mid == bad)
-				break;
-		}
-		(fits(s.substr(0, mid) + "...") ? good : bad) = mid;
-	}
-	return s.substr(0, good) + "...";
-}
-
 static int renderText(KdxList *l, const std::string &text, int width, const AG_Color *color)
 {
 	if (text.empty() || width <= 0)
 		return -1;
 	AG_TextColor(color);
-	AG_Surface *s = AG_TextRender(fitted(text, width).c_str());
+	AG_Surface *s = AG_TextRender(KdxFitText(text, width).c_str());
 	return s != nullptr ? AG_WidgetMapSurface(l, s) : -1;
+}
+
+static int iconSpace(const KdxList::State &st)
+{
+	return st.iconWidth > 0 ? st.iconWidth + kIconGap : 0;
 }
 
 static void drawHeader(KdxList *l)
 {
-	const int bottom = kFrame + l->state->rowHeight;
-	const AG_Rect r = {kFrame, kFrame, l->wid.w - 2 * kFrame, l->state->rowHeight};
+	const int bottom = kFrame + fontRowHeight(l);
+	const AG_Rect r = {kFrame, kFrame, l->wid.w - 2 * kFrame, fontRowHeight(l)};
 	AG_DrawRect(l, &r, &AG_WCOLOR(l, AG_FG_COLOR));
 	AG_DrawLineH(l, 0, l->wid.w - 1, bottom, &AG_WCOLOR(l, AG_LINE_COLOR));
+	const KdxList::State &st = *l->state;
 	for (auto &c : l->state->columns) {
+		// The first title stands over the text, after the icons.
+		const int inset = kTextInset + (&c == &st.columns[0] ? iconSpace(st) : 0);
 		if (c.surface == -1)
-			c.surface = renderText(l, c.title, c.w - 2 * kTextInset,
+			c.surface = renderText(l, c.title, c.w - kTextInset - inset,
 			                       &AG_WCOLOR(l, AG_TEXT_COLOR));
 		if (c.surface != -1)
-			AG_WidgetBlitSurface(l, c.surface, c.x + kTextInset, kFrame + 2);
+			AG_WidgetBlitSurface(l, c.surface, c.x + inset, kFrame + 2);
+	}
+}
+
+static AG_Color colorOf(Uint32 rgb)
+{
+	AG_Color c;
+	AG_ColorRGB_8(&c, (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+	return c;
+}
+
+// Black around white: one of the two shows on any colour.
+static void drawFrame(KdxList *l, const AG_Rect &r)
+{
+	AG_Color black, white;
+	AG_ColorRGB_8(&black, 0, 0, 0);
+	AG_ColorRGB_8(&white, 255, 255, 255);
+	for (int inset = 0; inset < 3; inset++) {
+		// Agar draws the right and bottom lines one pixel outside the rectangle.
+		const AG_Rect f = {r.x + inset, r.y + inset, r.w - 1 - 2 * inset, r.h - 1 - 2 * inset};
+		AG_DrawRectOutline(l, &f, inset == 1 ? &white : &black);
 	}
 }
 
@@ -125,25 +142,50 @@ static void drawRow(KdxList *l, int row)
 {
 	KdxList::State &st = *l->state;
 	const bool selected = row == st.selected;
+	const KdxListLook *look =
+	    static_cast<std::size_t>(row) < st.looks.size() ? &st.looks[row] : nullptr;
+	const bool own = look != nullptr && look->ownColors;
 	const AG_Rect r = KdxListRowRect(l, row);
-	if (selected)
+	// Rows in their own colours keep a line of the list between them.
+	const AG_Rect fill = {r.x, r.y, r.w, own ? r.h - 1 : r.h};
+	if (own) {
+		const AG_Color background = colorOf(look->background);
+		AG_DrawRect(l, &fill, &background);
+	} else if (selected) {
 		AG_DrawRect(l, &r, &AG_WCOLOR(l, AG_SELECTION_COLOR));
+	}
 
+	const int icons = iconSpace(st);
 	auto &cached = st.rendered[row % st.rendered.size()];
 	if (cached.row != row || cached.selected != selected) {
 		dropRow(l, cached);
 		cached.row = row;
 		cached.selected = selected;
 		cached.surfaces.assign(st.columns.size(), -1);
-		const AG_Color *color = &AG_WCOLOR(l, selected ? AG_LOW_COLOR : AG_TEXT_COLOR);
+		AG_Color ownText;
+		if (own)
+			ownText = colorOf(look->text);
+		const AG_Color *color =
+		    own ? &ownText : &AG_WCOLOR(l, selected ? AG_LOW_COLOR : AG_TEXT_COLOR);
 		const std::size_t cells = std::min(st.columns.size(), st.rows[row].size());
 		for (std::size_t i = 0; i < cells; i++)
-			cached.surfaces[i] = renderText(l, st.rows[row][i],
-			                                st.columns[i].w - 2 * kTextInset, color);
+			cached.surfaces[i] =
+			    renderText(l, st.rows[row][i],
+			               st.columns[i].w - 2 * kTextInset - (i == 0 ? icons : 0), color);
+	}
+	const int textY = r.y + 2 + (r.h - fontRowHeight(l)) / 2;
+	const int icon = look != nullptr ? look->icon : -1;
+	if (icon >= 0 && icon < static_cast<int>(st.icons.size())) {
+		const int surface = st.icons[icon];
+		AG_WidgetBlitSurface(l, surface, st.columns[0].x + kTextInset,
+		                     r.y + (fill.h - AGWIDGET_SURFACE(l, surface)->h) / 2);
 	}
 	for (std::size_t i = 0; i < cached.surfaces.size(); i++)
 		if (cached.surfaces[i] != -1)
-			AG_WidgetBlitSurface(l, cached.surfaces[i], st.columns[i].x + kTextInset, r.y + 2);
+			AG_WidgetBlitSurface(l, cached.surfaces[i],
+			                     st.columns[i].x + kTextInset + (i == 0 ? icons : 0), textY);
+	if (own && selected)
+		drawFrame(l, fill);
 }
 
 static void draw(void *obj)
@@ -152,7 +194,8 @@ static void draw(void *obj)
 	AG_DrawRect(l, &l->wid.r, &AG_WCOLOR(l, AG_BG_COLOR));
 
 	AG_PushBlendingMode(l, AG_ALPHA_SRC, AG_ALPHA_ONE_MINUS_SRC);
-	drawHeader(l);
+	if (l->state->header)
+		drawHeader(l);
 	const int end = std::min(l->offset + l->visibleRows, l->rowCount);
 	for (int row = l->offset; row < end; row++)
 		drawRow(l, row);
@@ -185,11 +228,11 @@ static void updateRange(KdxList *l)
 static void sizeRequest(void *obj, AG_SizeReq *r)
 {
 	const KdxList *l = static_cast<const KdxList *>(obj);
-	const int rowHeight = AGWIDGET_FONT(l)->lineskip + 4;
+	const int rowHeight = rowHeightOf(l);
 	r->w = 2 * kFrame + kBarWidth;
 	for (const auto &c : l->state->columns)
 		r->w += c.width > 0 ? c.width : 40;
-	r->h = 2 * kFrame + 1 + (1 + kPreferredRows) * rowHeight;
+	r->h = 2 * kFrame + kPreferredRows * rowHeight + headerHeight(l);
 }
 
 static int sizeAllocate(void *obj, const AG_SizeAlloc *a)
@@ -200,7 +243,7 @@ static int sizeAllocate(void *obj, const AG_SizeAlloc *a)
 		return -1;
 	dropRendered(l);
 
-	st.rowHeight = AGWIDGET_FONT(l)->lineskip + 4;
+	st.rowHeight = rowHeightOf(l);
 	const int rowSpace = a->h - 2 * kFrame - headerHeight(l);
 	l->visibleRows = std::max(0, rowSpace / st.rowHeight);
 	st.rendered.assign(std::max(1, l->visibleRows), {});
@@ -252,7 +295,10 @@ static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
 		AG_Redraw(l);
 		return;
 	}
-	if (button != AG_MOUSE_LEFT || x >= l->wid.w - kFrame - kBarWidth)
+	// Control with the button is the right button of a mouse that has one.
+	const bool context = button == AG_MOUSE_RIGHT ||
+	                     (button == AG_MOUSE_LEFT && (AG_GetModState(l) & AG_KEYMOD_CTRL));
+	if ((button != AG_MOUSE_LEFT && !context) || x >= l->wid.w - kFrame - kBarWidth)
 		return;
 	AG_WidgetFocus(l);
 
@@ -260,8 +306,16 @@ static void mouseButtonDown(void *obj, AG_MouseButton button, int x, int y)
 	if (y < rowsTop)
 		return;
 	const int visible = (y - rowsTop) / st.rowHeight;
-	const int row = l->offset + visible;
-	if (visible >= l->visibleRows || row >= l->rowCount) {
+	int row = l->offset + visible;
+	if (visible >= l->visibleRows || row >= l->rowCount)
+		row = -1;
+	if (context) {
+		st.lastClickRow = -1;
+		selectByUser(l, row);
+		AG_PostEvent(l, "list-context", "%i,%i,%i", row, x, y);
+		return;
+	}
+	if (row == -1) {
 		selectByUser(l, -1);
 		return;
 	}
@@ -355,11 +409,51 @@ void KdxListAddColumn(KdxList *l, const char *title, int width)
 	l->state->columns.push_back(std::move(c));
 }
 
+void KdxListHideHeader(KdxList *l)
+{
+	l->state->header = false;
+	AG_WidgetUpdate(l);
+}
+
+void KdxListSetRowHeight(KdxList *l, int height)
+{
+	l->state->leastRowHeight = height;
+	AG_WidgetUpdate(l);
+}
+
+int KdxListAddIcon(KdxList *l, AG_Surface *icon)
+{
+	KdxList::State &st = *l->state;
+	if (static_cast<int>(icon->w) > st.iconWidth) {
+		st.iconWidth = static_cast<int>(icon->w);
+		dropRendered(l);
+	}
+	st.icons.push_back(AG_WidgetMapSurface(l, icon));
+	return static_cast<int>(st.icons.size()) - 1;
+}
+
+void KdxListClearIcons(KdxList *l)
+{
+	KdxList::State &st = *l->state;
+	for (int &icon : st.icons)
+		dropSurface(l, icon);
+	st.icons.clear();
+	st.iconWidth = 0;
+	dropRendered(l);
+	AG_Redraw(l);
+}
+
 void KdxListSetRows(KdxList *l, std::vector<KdxListRow> rows)
+{
+	KdxListSetRows(l, std::move(rows), {});
+}
+
+void KdxListSetRows(KdxList *l, std::vector<KdxListRow> rows, std::vector<KdxListLook> looks)
 {
 	for (auto &r : l->state->rendered)
 		dropRow(l, r);
 	l->state->rows = std::move(rows);
+	l->state->looks = std::move(looks);
 	l->state->selected = -1;
 	l->state->lastClickRow = -1;
 	l->rowCount = static_cast<int>(l->state->rows.size());

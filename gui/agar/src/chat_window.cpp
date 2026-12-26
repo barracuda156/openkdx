@@ -16,9 +16,6 @@ ChatWindow::ChatWindow(kdx::Client &c) : client(c)
 	input = makeTextbox(row, AG_TEXTBOX_HFILL);
 	AG_SetEvent(input, "textbox-return", call<&ChatWindow::send>, "%p", this);
 	makeButton(row, "Send", call<&ChatWindow::send>, this);
-	row = makeButtonRow(body);
-	makeButton(row, "Rooms...");
-	makeButton(row, "Topic...");
 
 	placeWindow(window, 96, 342, 540, 260);
 }

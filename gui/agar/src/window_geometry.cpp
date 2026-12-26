@@ -25,7 +25,7 @@ void setWindowGeometry(AG_Window *win, const AG_Rect &r)
 	repaintDesktop(AGWIDGET(win)->drv);
 }
 
-static AG_Rect usableScreen(AG_Window *win)
+AG_Rect usableScreen(AG_Window *win)
 {
 	AG_Rect r{};
 #ifdef __APPLE__
