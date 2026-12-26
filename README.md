@@ -12,9 +12,10 @@ a free, interoperable client and server.
 ## Status
 
 There is a working client core in C++ (`core/`): login, users, chat, private
-messages, file listing, downloads, uploads, folder changes and news, tested
-against the original server 1.620 and against kadex's server, on Linux and on
-Mac OS X 10.6 PowerPC. See [docs/core.md](docs/core.md). A prototype GUI on
+messages, file listing, downloads, uploads, folder changes, news and the
+server lists of trackers, tested against the original server 1.620, the
+original tracker 1.110 and kadex's server, on Linux and on Mac OS X 10.6
+PowerPC. See [docs/core.md](docs/core.md). A prototype GUI on
 the Agar toolkit uses it. There is no server yet.
 
 The protocol itself is documented best by the kadex project

@@ -3,13 +3,19 @@
 Result of `docs/agar-gui-plan.md`, branch `agar-gui`, 2026-12-26.
 
 The prototype works headless on the G5 and on the G4 mini and looks like the
-original client. The user has run it on a real screen on the G5 under `sdl2gl`
-and `cocoa`, last on 2026-12-27 against a public server, in its state before
-the menus, the new File Browser, the transfer blocks, the welcome window and
-Private Messages. That round was done by three agents at once; their own
-accounts, with more detail than this file, are `notes-menus.md`,
-`notes-files.md` and `notes-status.md` beside it. This file has the state
-after their merge.
+original client. The user runs it on a real screen on the G5 under `cocoa`
+beside the original and reports back; the last report, of 2026-12-27, was on
+the build with the menus, the new File Browser, the transfer blocks, the
+welcome window and Private Messages. That round was done by three agents at
+once; their own accounts, with more detail than this file, are
+`notes-menus.md`, `notes-files.md` and `notes-status.md` beside it, and
+`notes-input.md` is the account of the chat input written after it. This file
+has the merged state.
+
+What the screen shows and the headless captures do not: the captures are
+drawn by the software driver, the screen by OpenGL, and Agar's two sets of
+drawing functions do not cover the same pixels (see the findings). Draw
+through `widgets/kdx_draw.hpp` and nothing else.
 
 ## Milestones
 
@@ -24,8 +30,10 @@ after their merge.
 | M6 Cocoa and timing | partly: there is no G4 timing because `ssh mini` refused the connection on each of three tries | b8f6393 |
 | Stretch: News, File Transfers | done | bd2ff76 |
 | M7 cleanup and handover | done | the commit with this file |
-| Real client only, Connect window, Address Book | done; used on screen by the user | not committed |
-| Menus, File Browser with a context menu, transfer blocks, counters, welcome window, Private Messages, User List in colours | done headless; not yet seen on a screen | not committed |
+| Real client only, Connect window, Address Book | done; used on screen by the user | c10904f, c4195ea |
+| Menus, File Browser with a context menu, transfer blocks, counters, welcome window, Private Messages, User List in colours | done; used on screen by the user, who reported the faults fixed below | c4195ea |
+| Faults from that report: close box, File Browser jumping when dragged, a new folder that would not open, chat without users and server, no menu bar, chat input that does not wrap | fixed; none of the fixes seen on a screen yet | bd9e14c, 0a35a79, 2dda3e2, 4af262e, 964f183, 5ac686b |
+| Trackers: Type pop-up in the Connect and Bookmark windows, the tracker window | done headless against the original tracker program; not seen on a screen | 489d584, bad804e, ec40e07 |
 
 ## Checked on screen by the user (2026-12-26)
 
@@ -49,7 +57,48 @@ after their merge.
   File Browser with the rest in a context menu, and transfers shown as the
   original shows them.
 
+- 2026-12-27, `cocoa`, the build with the menus and the new windows, again
+  against the public server and with the original beside it
+  (`/home/sgr/kdxcompare.png`, `/home/sgr/kdx8.png`). What was wrong:
+  - the close box had no cross (the zoom box had its plus, half as thick as
+    in the captures): Agar's OpenGL fill, see the findings;
+  - the File Browser jumped ahead of the pointer when dragged, other windows
+    did not: the move was worked out from a position inside the window;
+  - a folder made with Create Folder could not be opened, though the original
+    client opened it: the original server's answer for an empty folder, see
+    `docs/core.md`;
+  - the chat window showed neither its users nor its server;
+  - the menu bar had only the program's name where the original has File,
+    Edit and Window;
+  - a long line in the chat input scrolled sideways where the original's
+    input wraps.
+  The user did not report on the pop-up menus, the transfer blocks or the
+  welcome window; the screenshots show them in use.
+
 ## Not verified
+
+- Every fix for the report of 2026-12-27 has been seen only headless, and
+  the OpenGL and AppKit parts cannot be run by the build user at all:
+  - the cross in the close box, the thickness of the plus, and the small
+    pictures drawn the same way: the arrows in File Transfers, the two icons
+    under the buttons, the check mark in the path pop-up, the frames of the
+    lists and menus;
+  - dragging the File Browser, and every other window, by its title bar;
+  - the menu bar: the four menus, each item, items greyed out (Disconnect
+    without a connection, Close Window on the button bar), and the Command
+    keys K, B, W, T, F, N, U and H with a window of ours in front;
+  - Edit > Cut, Copy, Paste and Select All chosen with the pointer, in a text
+    field and in the chat input;
+  - the chat input (`KdxTextInput`; `notes-input.md` has the list of ten
+    checks): frame, caret and selection under OpenGL, typing with a Russian
+    layout, the system pasteboard, held keys, Return;
+  - whether an ordinary text field takes Cyrillic from the keyboard under
+    `cocoa` at all. By the source it does not (see the findings); the chat
+    input does;
+  - the tracker window against a real tracker: the groups, a click on a
+    group, the servers with their dates, a double click on a server, the
+    context menu, the tracker's welcome text in the welcome window, the
+    window's close box; the Type pop-up in the Connect and Bookmark windows.
 
 - `cocoa`: copying into other programs and typing after a return with Cmd+Tab
   were on the list for the check that the user answered with "it works", but
@@ -101,7 +150,11 @@ gui/agar/tools/run-headless.sh build 1280x900 --bench 200
 
 The program starts with only the button bar and nothing connected. The
 `Connect...` button opens the Connect window; Disconnect is in the Commands
-menu, under the connection's name. Chat, User List and File Browser appear
+menu, under the connection's name. With Type set to Tracker the Connect
+window opens the tracker window instead, which lists a tracker's groups and
+servers over a connection of its own; a double click on a server there logs
+in as a guest. Under `cocoa` there is a menu bar, and its Command keys work
+under every driver. Chat, User List and File Browser appear
 when a login succeeds, and the welcome window if the server has a text. They
 stay, emptied, after a disconnect; every button opens its window without a
 connection as well. A failed connection is shown in a message window titled
@@ -142,7 +195,10 @@ step.
 |---|---|---|
 | `windows` | nothing | opens windows from the button bar, focus, close, zoom, resize, drag; presses Refresh and Download in the empty File Browser and Refresh in News, opens Transfers and the Address Book; closes the main window, so the last step leaves no capture |
 | `clipboard` | nothing | copy, cut and paste in the chat input |
+| `input` | nothing | the chat input in a window of its own, 56 steps with checks of text, caret and selection: wrapping, the scrollbar, a word too wide, Cyrillic, every caret key, selection by keys and pointer, the clipboard to and from a text field, resizing, Return, focus, a held key, 3000 characters |
+| `tracker` | `TRACKER=HOST:PORT` for `run-scripts.sh` (it passes `--script-address` and `KDX_SCRIPT_SERVER`); skipped without | the Type pop-up, a tracker's eight groups, an empty group, a fed list of servers, the context menu, Add Bookmark, a double click that logs in at the test server, a tracker bookmark, the close box, the tracker opened from the Address Book, a tracker that refuses |
 | `quit` | nothing | Cmd+Q; one capture, more mean that it failed |
+| `shortcuts` | nothing | Command with K, W, B, T, F, N and U, each checked by the window it opens or closes; Command+W on the button bar, which must stay; the Edit menu's commands called as the menu calls them |
 | `connect` | `--script-address` | Connect..., types the address, Return, login, Disconnect from the Commands menu, opens the window again and closes it with Escape |
 | `connect-fail` | nothing | 127.0.0.1:1, where nobody listens: message, closed with Escape; then `host:99999`: message over the Connect window, closed with Return, Connect window closed with Escape |
 | `addressbook` | `--script-address` | New, fills the Bookmark window, Save, Edit, renames, Return saves, double click connects, Disconnect, Delete, Save of an empty bookmark (message). Prints the address book file without its passwords after the login and after the delete |
@@ -151,7 +207,7 @@ step.
 | `list` | `--server`, `--path "/downloads/big list"` | wheel, arrow keys, Page Down, End, Home, the scroll bar in 5000 rows; then the root and Return on `downloads` |
 | `fileops` | `--server`, `--login admin --password adminpw` | the File Browser's context menu on a file, a folder and the empty area (it prints each menu's items); Create Folder, a refused one and its message, Rename, an upload folder and its mark, the chooser with an unreadable folder, an upload, Select for Move/Alias, Move into, Alias into, Get Info and a rename from it, Copy Name pasted into the chat, a download by double click, the path pop-up, a listing that fails, Delete with Cancel and confirmed. Two steps feed data that the test server cannot send (a drop box, aliases). The server's files end as they began |
 | `users` | `--server`, a second user online | the User List with two users, selection, double click, the menu by right click and by Control+click; then rows fed with other colours |
-| `chat` | `--server` | Return and Send, Disconnect, a line sent offline, the Connect window filled from `--server`, Return reconnects |
+| `chat` | `--server` | Return sends, a long line that wraps in the input and is sent, Disconnect, a line sent offline, the Connect window filled from `--server`, Return reconnects |
 | `transfers` | `--server`, `--login admin --password adminpw` | a running download of the 256 MB `footage.mov`, a second one, the context menu, Cancel Transfer, Delete removes the block, an upload, a download that fails, a list long enough to scroll, Clear Finished |
 | `greeting` | `--server` | the welcome window after the login, the wheel, a narrower window, typing in the chat meanwhile, Disconnect, a second login under another name, the close box |
 | `messages` | `--server`, `--name kdx-agar`, three other users | a private message arrives and is counted on the Messages button, the window, a reply, a second sender, a conversation opened from the User List, nothing in the chat, sending offline, a new login |
@@ -194,16 +250,17 @@ Static build: the same with `-B build-static -DKDX_AGAR_STATIC=ON`.
 Local machine, core only: `cmake -S . -B build && make -C build -j1`, then
 `ctest`. The core and its tests are described in `docs/core.md`.
 
-Staged for the console user: `/Users/Shared/kdx-agar-20261227` on the G5 holds
-the current static build, its assets and `kdx-cli`. Two older folders were
-left as they were: `/Users/Shared/kdx-core-20261226`, the build the user ran
-against a public server, from before the menus, and
-`/Users/Shared/kdx-agar-20261226`, the one with the simulated server.
+Staged for the console user: `/Users/Shared/kdx-agar-20261227b` on the G5
+holds the current static build, its assets and `kdx-cli`. Older folders were
+left as they were: `/Users/Shared/kdx-agar-20261227`, the build the user
+reported on on 2026-12-27, `/Users/Shared/kdx-core-20261226`, from before the
+menus, and `/Users/Shared/kdx-agar-20261226`, the one with the simulated
+server.
 The binary contains Agar but still needs these from `/opt/local/lib`: SDL2,
 freetype, fontconfig, jpeg 8, png16, z, intl, iconv. The mini has all of them.
 
 ```
-cd /Users/Shared/kdx-agar-20261227
+cd /Users/Shared/kdx-agar-20261227b
 ./kdx-agar --driver "sdl2gl(width=1280:height=900)"
 ./kdx-agar --driver cocoa
 ./kdx-agar --driver "sdl2gl(width=1280:height=900)" --bench 200
@@ -270,7 +327,21 @@ what the software path is slow at (below). A window is redrawn only when
 something in it changes, so this is the cost of a frame in which everything
 changed, not of every frame.
 
-All seventeen scripts ran on the G4 without error (`run-scripts.sh`).
+With the chat window as it is since 2026-12-27 (users on its right, the
+wrapping input, text in the fixed-width face), same machine and method:
+
+| Case | ms per frame |
+|---|---|
+| button bar only, nothing connected | 3.8 |
+| connected, with the test server's welcome window | 46.6 |
+| the same with 5000 entries | 59.5 |
+
+All twenty scripts ran on the G4 without error (`run-scripts.sh`, with the
+binary that is staged for the user). The `tracker` script reaches the
+original tracker program on the development host through an ssh tunnel
+between the two loopback interfaces; a listing takes 1.2 to 2.5 seconds from
+the G5 that way and 2.5 to 4.2 from the G4, which is the tunnel, not the
+program, and is why that script waits nine seconds for a tracker.
 
 The cost follows the amount of visible text, not the number of rows. In a
 sampling profile about 80% of the time was Agar's per-pixel text blit, 43% of
@@ -307,8 +378,20 @@ and an exact copy is not required. The notes files list more, with reasons.
 - Menus: a one-pixel red frame where the original's is heavier; the item under
   the pointer is highlighted in the red of the focused title bar. The click
   that closes a menu also acts on what it lands on.
-- The Connect window's `Type:` is the fixed text "Server" where the original
-  has a pop-up: the core can only talk to servers.
+- The Connect window's `Type:` pop-up has Server and Tracker; the original's
+  has more kinds, which the core cannot reach. The Bookmark window has the
+  pop-up too.
+- The tracker window: the groups take a fixed part at the top, where the
+  original has a divider to drag; a click on a group lists its servers; a
+  double click on a server logs in as a guest at once, and the context menu
+  offers the Connect window and a bookmark instead. What the original does
+  on those clicks was not seen. The tracker's welcome text shares the one
+  welcome window with the server's.
+- The menu bar's contents are ours: only the titles of the original's menus
+  (File, Edit, Window) are known. The keys are Command with the letters the
+  original's Commands menu shows with Control.
+- The chat window has no Chat List button and no Topic; the core has only
+  the public chat.
 - The Address Book has New, Edit, Connect and Delete as buttons under the list
   as well as in a context menu; the original has only the menu.
 - In the original a single click on a bookmark connects. Here a single click
@@ -339,8 +422,8 @@ and an exact copy is not required. The notes files list more, with reasons.
 - The welcome window is wider than the original's for the same 64 columns, and
   its text cannot be selected.
 - Private Messages: unread messages are counted in the Messages button's
-  label where the original has a light; the input is one line; own lines say
-  "You".
+  label where the original has a light; the input is two lines; own lines
+  say "You".
 - Title bars have the cross and the plus, not the original's minus and striped
   box.
 - A refused command is shown where the user is looking: in a message window
@@ -367,6 +450,21 @@ Bugs:
   not move them.
 - `inline_primitive.h:937`: `AG_DrawRectOutline()` draws its right and bottom
   lines one pixel outside the rectangle.
+- `drv_gl_common.c:1410` and `:1428`: the OpenGL drivers (`cocoa`, `sdl2gl`)
+  fill a rectangle as a polygon from `x` to `x + w - 1` and from `y` to
+  `y + h - 1`, and the projection has no half-pixel shift
+  (`drv_gl_common.c:164`). The last column and row are left out, and a
+  rectangle one pixel wide or high is not drawn at all. The software drivers
+  fill what was asked. `drv_gl_common.c:931`: lines go from one whole
+  coordinate to another, on the edges between pixels, so the row they light
+  is the graphics card's choice. `widgets/kdx_draw` fills one pixel more
+  under OpenGL and makes lines and frames of such fills. Blits of surfaces
+  are exact under both.
+- `editable.c:741`: `WrapAtChar()` wraps at a space only if the word after it
+  ends in another space or a line break and does not fit. The last word of a
+  text is never wrapped and a word longer than the line is never broken, so
+  a multi-line `AG_Textbox` cannot serve as a wrapping input; in read-only
+  views `setTextView()` appends a space.
 - `drv_sdl2_common.c:1890` and `:1497`: all pending events are handled before
   queued focus changes are applied. If a click on an unfocused window arrives
   as one batch, for example during a slow redraw, the button release is lost
@@ -441,6 +539,32 @@ Behaviour to know:
   freed was not allocated" several times, presumably GCC's static libstdc++
   meeting the system one that Cocoa loads. The program uses stdio.
 
+Behaviours to know:
+
+- `drv_cocoa.m:597`: the cocoa driver takes events from AppKit itself. One
+  without a window, a click in the menu bar among them, is passed on with
+  `[NSApp sendEvent:]`, so menus track normally (and block Agar's loop while
+  open). A key event for one of our windows is not passed on (`:725`), so
+  AppKit never sees a key equivalent of a menu item: every key a menu shows
+  is bound with `AG_BindGlobalKey()` as well (`top_menu.cpp`).
+  `global_keys.c:189` matches a binding if any of its modifier bits is
+  held, so Command+Option+H would run the Command+H binding too.
+- `drv_cocoa.m:286`: Agar learns of a moved window from AppKit's
+  notification, and a position in a mouse event is relative to the window as
+  it was when the event was made. A window must not be moved by such a
+  position: see `mouseMotion()` in `kdx_titlebar.cpp`.
+
+- `keymap.c:54` with `drv_cocoa.m:765`: the cocoa driver sends a character
+  outside ASCII without a key symbol, and the text field's insert gives up
+  without one. By the source, then, `AG_Textbox` takes no Cyrillic or
+  accented letter from the keyboard under `cocoa`; not tried on a screen.
+  `KdxTextInput` inserts the character whatever the key. If the finding
+  holds, the Connect, Bookmark, Rename and Create Folder fields need the same
+  treatment (see the open issues).
+- A window made by a member of `App` outlives `App`: Agar hides it in
+  `AG_DestroyGraphics()`. A handler on the window's own events must not
+  reach the member then; `TrackerWindow` clears a pointer in its destructor.
+
 More findings from the round of 2026-12-27 are in the notes files, with file
 and line: Agar refuses to focus any window while a modal one exists, shown or
 not (`window.c:1339`); `AG_Box` handles button presses itself, so the handler
@@ -450,7 +574,8 @@ and Control+K is bound to "kill" in text fields (`keymap.c:790`), which is why
 the menus show no shortcuts.
 
 Fonts: `assets/fonts` holds DejaVu Sans, regular and bold, for everything, and
-DejaVu Sans Mono Bold for the welcome window, with their licence. The notes of
+DejaVu Sans Mono Bold for the welcome window, the chat text and the chat
+input, with their licence. The notes of
 the `status` task describe an earlier state with Agar's `monoalgue`, which has
 Latin only and is found only where Agar is installed; the bundled face also
 has Cyrillic, Greek, box-drawing and shade characters.
@@ -463,32 +588,44 @@ has Cyrillic, Greek, box-drawing and shade characters.
    pointer does not change there.
 3. In Cocoa mode window positions assume a screen of about 1280x900, and Agar
    places windows relative to the main display only.
-4. There is no menu bar, so no Edit or application menu.
-5. A right click on the desktop of the single-window drivers opens Agar's own
+4. One connection at a time: `App` owns one client, and Connect while
+   connected replaces the connection. The original keeps several, each with
+   its own chat and file windows, which is why its windows name the
+   connection. Ours name it too, but the windows are single.
+5. Text fields other than the chat input are Agar's. If they take no
+   Cyrillic under `cocoa` (see the findings), a field of one line built on
+   `KdxTextInput` should replace them; a name with such letters can be
+   pasted meanwhile.
+6. A right click on the desktop of the single-window drivers opens Agar's own
    menu. `!bgPopup` in the driver options turns it off.
-6. The Commands menu has no submenus and no shortcuts (see the findings), and
+7. The Commands menu has no submenus and no shortcuts (see the findings), and
    no Settings: the core cannot yet set the user's name, colours or icon after
    the login.
-7. Of the original we still lack: the chat list with rooms and topics; the
-   folder tree of the file window; the server's picture at the top of the
+8. Of the original we still lack: the chat list with rooms and topics (the
+   core has only the public chat); the folder tree of the file window; the server's picture at the top of the
    button bar (the core does not read message 106); the minus and striped
    boxes in the title bars; "Show All Servers" in the User List.
-8. The core gives no times for transfers. The GUI measures from the first
+9. The core gives no times for transfers. The GUI measures from the first
    event it reads, so a transfer that is over before the GUI looks shows at
    least one second, as the original does.
-9. `kdx::Failure` does not say which item a command was about, so a message
+10. `kdx::Failure` does not say which item a command was about, so a message
     cannot name the file.
-10. Move, Alias and Delete take one item at a time; folders cannot be
+11. Move, Alias and Delete take one item at a time; folders cannot be
     downloaded or uploaded (the core has neither).
-11. No keyboard shortcuts for Get Info, Rename or Delete in the File Browser.
-12. News' Post button does nothing yet.
-13. Private Messages counts a conversation as read when it is selected in the
+12. No keyboard shortcuts for Get Info, Rename or Delete in the File Browser.
+13. News' Post button does nothing yet.
+14. Private Messages counts a conversation as read when it is selected in the
     open window, even if other windows cover it.
-14. kadexd lists an alias as a plain file, so the alias icons and the alias
+15. kadexd lists an alias as a plain file, so the alias icons and the alias
     info were checked with data fed by the script; the core's side was checked
     against the original server (`docs/core.md`).
-15. The handler on the window body in `makeWindow()` is dead code (see the
+16. The handler on the window body in `makeWindow()` is dead code (see the
     findings) and can go once the focus behaviour has been seen on screen.
+17. The tracker window: the tracker's welcome text replaces the server's in
+    the one welcome window; the groups' part cannot be made taller; a
+    bookmark made from a listed server keeps its number, not a name.
+18. `KdxTextPane` does not skip its own scrollbar when it handles the wheel
+    (`notes-input.md`), so a notch over the bar scrolls four lines.
 
 ## Code map
 
@@ -522,19 +659,21 @@ and corrects those indices when a bookmark is deleted.
 | `app.cpp` | the client, the address book (`kdx::AddressBook`), the connection state, where events and refusals go, the Address Book's actions |
 | `toolbar.cpp` | the button bar and the line with the counters |
 | `commands_menu.cpp` | the Commands menu |
+| `top_menu.cpp` | the commands of the menu bar and their Command keys, one table for both |
 | `server_window.cpp` | the Connect and the Bookmark window, one struct with a `Kind` |
 | `address_book_window.cpp` | the Address Book and its context menu |
 | `message_window.cpp` | the "KDX" message window (`App::showMessage()`), the question with Cancel, the wording of refusals |
 | `file_browser.cpp` | the file window: control row, list, context menu and its commands |
 | `info_window.cpp`, `prompt_window.cpp`, `local_chooser.cpp` | Get Info, the one-field dialog of Rename and Create Folder, the chooser of a local file to upload |
-| `user_list.cpp` | users in their colours with their icons |
+| `user_list.cpp` | `UserRows`, users in their colours with their icons, used by the User List window and by the chat window |
 | `transfers_window.cpp` | File Transfers: rates, times and the wording of each block |
 | `greeting_window.cpp` | the welcome window |
+| `tracker_window.cpp` | the tracker window; `App` keeps a second client for it |
 | `messages_window.cpp` | Private Messages |
 | `chat_window.cpp`, `news_window.cpp` | the other windows |
 | `icons.cpp` | the list icons and a surface from a user's icon |
 | `ui.cpp` | window, button and dialog helpers; `onKey()` and `onReturn()`; text wrapping |
 | `script.cpp`, `headless.cpp` | the headless scripts, captures and `--bench` |
-| `widgets/` | `KdxList` (rows with icons and colours), `KdxMenu`, `KdxPopupButton`, `KdxTransferList`, `KdxTextPane`, `KdxStatusLine`, `KdxTitlebar`, `KdxResizeCorner`; `kdx_text` caches rendered text, `kdx_icons` holds the arrows and the server icon |
-| `platform/` | Cocoa and clipboard glue for the Mac |
+| `widgets/` | `KdxList` (rows with icons and colours), `KdxMenu`, `KdxPopupButton`, `KdxTransferList`, `KdxTextPane`, `KdxTextInput` (the chat input), `KdxStatusLine`, `KdxTitlebar`, `KdxResizeCorner`; `kdx_text` caches rendered text, `kdx_icons` holds the arrows and the server icon, `kdx_draw` has the fills, lines and frames that are the same under every driver |
+| `platform/` | Cocoa glue for the Mac: activation and idle waiting, window frames, the menu bar, the clipboard |
 | `tools/test-server.sh`, `tools/run-scripts.sh` | kadexd with a test tree, and all scripts in one run |
