@@ -1,9 +1,11 @@
 #include "ui.hpp"
 
+#include "widgets/kdx_list.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
 void registerWidgets()
 {
+	KdxListRegister();
 	KdxTitlebarRegister();
 }
 

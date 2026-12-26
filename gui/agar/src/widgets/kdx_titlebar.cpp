@@ -82,9 +82,13 @@ static void draw(void *obj)
 		if (AG_Surface *s = AG_TextRender(win->caption))
 			tb->caption = AG_WidgetMapSurface(tb, s);
 	}
-	if (tb->caption != -1)
+	if (tb->caption != -1) {
+		AG_PushBlendingMode(tb, AG_ALPHA_SRC, AG_ALPHA_ONE_MINUS_SRC);
 		AG_WidgetBlitSurface(tb, tb->caption,
-		                     (tb->wid.w - AGWIDGET_SURFACE(tb, tb->caption)->w) / 2, 2 + kOutline);
+		                     (tb->wid.w - AGWIDGET_SURFACE(tb, tb->caption)->w) / 2,
+		                     2 + kOutline);
+		AG_PopBlendingMode(tb);
+	}
 	drawBox(tb, KdxTitlebar::CloseBox);
 	if (canZoom(tb))
 		drawBox(tb, KdxTitlebar::ZoomBox);

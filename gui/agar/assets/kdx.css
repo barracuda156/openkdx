@@ -33,6 +33,16 @@ KdxTitlebar {
 	text-color: #fff;
 }
 
+/* color is the header, low-color the text on the selection. */
+KdxList {
+	color: #444;
+	background-color: #333;
+	line-color: #000;
+	selection-color: #f7ce46;
+	text-color: #fff;
+	low-color: #000;
+}
+
 /* Everything inside a window body inherits this font. */
 AG_Box {
 	font-family: dejavu-sans;
@@ -45,7 +55,7 @@ AG_Box {
 	low-color: #000;
 }
 AG_Button {
-	padding: 2 10 3 10;
+	padding: 2 7 3 7;
 	color: #444;
 	color#disabled: #3a3a3a;
 	color#hover: #4e4e4e;

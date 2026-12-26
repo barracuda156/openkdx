@@ -46,7 +46,7 @@ void App::apply(const kdx::Event &event)
 	               [this](const kdx::Connected &e) {
 		               connected_ = true;
 		               toolbar.setStatus("connected to " + e.server);
-		               files.openPath("/");
+		               files.openPath(options_.path);
 	               },
 	               [this](const kdx::Disconnected &e) {
 		               connected_ = false;

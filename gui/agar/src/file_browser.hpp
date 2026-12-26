@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui.hpp"
+#include "widgets/kdx_list.hpp"
 
 #include <kdx/client.hpp>
 
@@ -22,7 +23,7 @@ struct FileBrowser {
 	kdx::Client &client;
 	AG_Window *window;
 	AG_Label *pathLabel;
-	AG_Table *table;
+	KdxList *list;
 
 	std::string path;      // shown
 	std::string requested; // last asked for

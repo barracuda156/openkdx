@@ -1,8 +1,11 @@
 #pragma once
 
 #include "ui.hpp"
+#include "widgets/kdx_list.hpp"
 
 #include <kdx/events.hpp>
+
+#include <vector>
 
 struct UserList {
 	UserList();
@@ -10,5 +13,6 @@ struct UserList {
 	void apply(const kdx::UserListChanged &change);
 
 	AG_Window *window;
-	AG_Table *table;
+	KdxList *list;
+	std::vector<kdx::User> shown;
 };

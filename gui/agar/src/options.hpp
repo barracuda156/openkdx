@@ -5,6 +5,7 @@
 struct Options {
 	std::string driver;
 	std::string assets;
+	std::string path = "/";
 	std::string shot;
 	int afterMs = 1500;
 	std::string script;

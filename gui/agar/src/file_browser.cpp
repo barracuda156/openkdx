@@ -35,12 +35,11 @@ FileBrowser::FileBrowser(kdx::Client &c) : client(c)
 	window = win;
 
 	pathLabel = AG_LabelNewS(body, AG_LABEL_HFILL, "");
-	table = AG_TableNew(body, AG_TABLE_EXPAND);
-	AG_TableSetSelectionMode(table, AG_TABLE_SEL_ROWS);
-	AG_TableAddCol(table, "Name", "240 px", nullptr);
-	AG_TableAddCol(table, "Size", "100 px", nullptr);
-	AG_TableAddCol(table, "Modified", nullptr, nullptr);
-	AG_TableSetFn(table, AG_TABLE_FN_ROW_DBLCLICK, call<&FileBrowser::openSelected>, "%p", this);
+	list = KdxListNew(body);
+	KdxListAddColumn(list, "Name", 0);
+	KdxListAddColumn(list, "Size", 100);
+	KdxListAddColumn(list, "Modified", 187);
+	AG_SetEvent(list, "list-activated", call<&FileBrowser::openSelected>, "%p", this);
 
 	AG_Box *row = makeButtonRow(body);
 	makeButton(row, "Up", call<&FileBrowser::up>, this);
@@ -97,19 +96,26 @@ void FileBrowser::apply(const kdx::DirListing &listing)
 		setLabel(pathLabel, listing.path + ": " + listing.error);
 		return;
 	}
-	if (listing.path != path)
-		AG_TableDeselectAllRows(table);
+	const bool refreshed = listing.path == path;
+	const bool reselect = refreshed && selected() != nullptr;
+	const std::string keep = reselect ? selected()->name : "";
 	path = listing.path;
 	entries = listing.entries;
 	setLabel(pathLabel, path);
-	AG_TableBegin(table);
-	for (const kdx::DirEntry &e : entries)
-		AG_TableAddRow(table, "%s:%s:%s",
-		               printable((e.isDir ? "> " : "") + e.name).c_str(),
-		               e.isDir ? "" : formatSize(e.size).c_str(),
-		               formatTime(e.modified).c_str());
-	AG_TableEnd(table);
-	AG_Redraw(table);
+
+	std::vector<KdxListRow> rows;
+	rows.reserve(entries.size());
+	int selectedRow = -1;
+	for (const kdx::DirEntry &e : entries) {
+		if (reselect && e.name == keep)
+			selectedRow = static_cast<int>(rows.size());
+		rows.push_back({printable((e.isDir ? "> " : "") + e.name),
+		                e.isDir ? "" : formatSize(e.size), formatTime(e.modified)});
+	}
+	KdxListSetRows(list, std::move(rows));
+	if (!refreshed)
+		KdxListScrollTo(list, 0);
+	KdxListSelect(list, selectedRow);
 }
 
 void FileBrowser::clear()
@@ -118,17 +124,13 @@ void FileBrowser::clear()
 	requested.clear();
 	entries.clear();
 	setLabel(pathLabel, "");
-	AG_TableBegin(table);
-	AG_TableEnd(table);
-	AG_Redraw(table);
+	KdxListSetRows(list, {});
 }
 
 const kdx::DirEntry *FileBrowser::selected() const
 {
-	for (std::size_t i = 0; i < entries.size(); i++)
-		if (AG_TableRowSelected(table, static_cast<int>(i)))
-			return &entries[i];
-	return nullptr;
+	const int row = KdxListSelected(list);
+	return row != -1 ? &entries[row] : nullptr;
 }
 
 std::string FileBrowser::childPath(const std::string &name) const

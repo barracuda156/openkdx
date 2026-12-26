@@ -131,7 +131,8 @@ void press(AG_Window *window, const char *label)
 
 void clickRow(FileBrowser &f, int row)
 {
-	clickAt(f.table, 40, f.table->hCol + row * f.table->hRow + f.table->hRow / 2);
+	const AG_Rect r = KdxListRowRect(f.list, row);
+	clickAt(f.list, r.x + 40, r.y + r.h / 2);
 }
 
 struct Step {
@@ -153,6 +154,28 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"download", [&f] { clickRow(f, 3); press(f.window, "Download"); }, 1500},
 		    {"refresh", [&f] { press(f.window, "Refresh"); }},
 		    {"up-to-root", [&f] { press(f.window, "Up"); }},
+		};
+	if (script == "list")
+		return {
+		    {"start", [] {}},
+		    {"wheel-down",
+		     [&f] {
+			     clickRow(f, 2);
+			     for (int i = 0; i < 4; i++)
+				     button(AG_DRIVER_MOUSE_BUTTON_DOWN, AG_MOUSE_WHEELDOWN);
+		     }},
+		    {"key-down", [] { key(AG_KEY_DOWN); }},
+		    {"page-down", [] { key(AG_KEY_PAGEDOWN); key(AG_KEY_PAGEDOWN); }},
+		    {"end", [] { key(AG_KEY_END); }},
+		    {"up", [] { key(AG_KEY_UP); key(AG_KEY_UP); }},
+		    {"home", [] { key(AG_KEY_HOME); }},
+		    {"scrollbar-drag",
+		     [&f] {
+			     moveTo(f.list->bar->wid.rView.x1 + 7, f.list->bar->wid.rView.y1 + 20);
+			     dragBy(0, 100);
+		     }},
+		    {"root", [&f] { f.openPath("/"); }},
+		    {"return-opens", [&f] { clickRow(f, 7); key(AG_KEY_RETURN, '\r'); }},
 		};
 	if (script == "chat")
 		return {

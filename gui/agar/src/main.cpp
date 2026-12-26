@@ -9,9 +9,9 @@
 
 static void usage(FILE *to)
 {
-	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR]\n"
+	std::fputs("usage: kdx-agar [--driver SPEC] [--assets DIR] [--path REMOTE_DIR]\n"
 	           "                [--shot FILE | --bench FRAMES] [--after MS]\n"
-	           "                [--script browse|chat|windows [--shot-dir DIR]]\n", to);
+	           "                [--script browse|chat|windows|list [--shot-dir DIR]]\n", to);
 }
 
 static bool parse(int argc, char *argv[], Options &o)
@@ -25,6 +25,8 @@ static bool parse(int argc, char *argv[], Options &o)
 			o.driver = value;
 		else if (arg == "--assets")
 			o.assets = value;
+		else if (arg == "--path")
+			o.path = value;
 		else if (arg == "--shot")
 			o.shot = value;
 		else if (arg == "--after")
