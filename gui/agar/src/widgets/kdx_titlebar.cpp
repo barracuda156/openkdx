@@ -182,6 +182,11 @@ void KdxTitlebarRegister()
 
 KdxTitlebar *KdxTitlebarNew(AG_Window *window)
 {
-	return static_cast<KdxTitlebar *>(
+	KdxTitlebar *tb = static_cast<KdxTitlebar *>(
 	    AG_ObjectNew(window, nullptr, &titlebarClass->_inherit));
+	// Agar redraws a window on focus changes only if a widget in it asks for it.
+	for (const char *change : {"window-gainfocus", "window-lostfocus"})
+		AG_AddEvent(window, change,
+		            [](AG_Event *event) { AG_Redraw(AG_PTR(1)); }, "%p", tb);
+	return tb;
 }

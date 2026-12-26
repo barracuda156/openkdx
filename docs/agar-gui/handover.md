@@ -30,11 +30,13 @@ run on the G4.
 - Typed text went to Terminal instead of the program. After a second fix,
   described under the Agar findings, the user reports that it works.
 - Cmd+Q was missing. Added; tested with `--script quit`, not yet on screen.
+- `cocoa`: dragging works. CPU use is 4% with the simulated chat running.
+- `cocoa`: the File Browser's title bar stayed red for seconds after a switch
+  to the chat window. Fixed, not yet checked on screen.
 
 ## Not verified
 
-- `cocoa`: dragging and idle CPU use were not reported on. Copying into other
-  programs and typing after a return with Cmd+Tab were on the list for the
+- `cocoa`: copying into other programs and typing after a return with Cmd+Tab were on the list for the
   check that the user answered with "it works", but not confirmed one by one.
 - Speed on the 1.42 GHz G4, so the goal "runs acceptably on a G4" is open.
 - Modern macOS and 10.5.8.
@@ -173,6 +175,11 @@ Bugs:
   window receives, so a key released in another program stays pressed. We post
   the current state whenever a window of ours gets the keyboard. Found by
   reading.
+
+- `window.c:997`: a focus change does not mark the window for redraw, only
+  tells its widgets. Under multi-window drivers a window that loses the focus
+  keeps its old look until something else redraws it. Our title bar asks for
+  the redraw.
 
 Behaviour to know:
 
