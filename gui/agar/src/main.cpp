@@ -76,6 +76,7 @@ int main(int argc, char *argv[])
 		std::fputs("kdx-agar: no system clipboard\n", stderr);
 #endif
 	registerWidgets();
+	AG_BindGlobalKey(AG_KEY_Q, AGSI_WINCMD, AG_QuitGUI);
 
 	int status;
 	{

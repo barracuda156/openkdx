@@ -253,6 +253,12 @@ std::vector<Step> steps(App &app, const std::string &script)
 			     sdlKey(SDL_KEYUP, SDL_SCANCODE_V);
 		     }},
 		};
+	if (script == "quit")
+		return {
+		    {"start", [] {}},
+		    {"command-q", [] { command(SDL_SCANCODE_Q); }},
+		    {"still-running", [] {}},
+		};
 	if (script == "windows")
 		return {
 		    {"start", [] {}},

@@ -27,17 +27,15 @@ run on the G4.
   resized (open issue 3).
 - Cmd+C and Cmd+V did not work. After a first fix, pasting from the text
   field's menu worked, so the system clipboard can be read.
-- Typed text went to Terminal instead of the program. A second fix, described
-  under the Agar findings, has not been checked on screen.
+- Typed text went to Terminal instead of the program. After a second fix,
+  described under the Agar findings, the user reports that it works.
+- Cmd+Q was missing. Added; tested with `--script quit`, not yet on screen.
 
 ## Not verified
 
-- Copying from this program into others. The build user has no pasteboard over
-  ssh.
-- `cocoa`: typing, the Command shortcuts, typing after a return with Cmd+Tab,
-  dragging, and idle CPU use. The build user has no window server, so
-  `src/platform/cocoa_app.m` has only been compiled. `--script clipboard` tests
-  the shortcuts with SDL key events only.
+- `cocoa`: dragging and idle CPU use were not reported on. Copying into other
+  programs and typing after a return with Cmd+Tab were on the list for the
+  check that the user answered with "it works", but not confirmed one by one.
 - Speed on the 1.42 GHz G4, so the goal "runs acceptably on a G4" is open.
 - Modern macOS and 10.5.8.
 
@@ -57,9 +55,10 @@ gui/agar/tools/run-headless.sh build 1280x900 --bench 200
 ```
 
 Scripts: `browse`, `chat`, `windows`, `list` (with `--path "/downloads/big
-list"`), `news`, `transfers`, `clipboard`. They send pointer and key events through the
+list"`), `news`, `transfers`, `clipboard`, `quit`. They send pointer and key events through the
 driver and write one capture per step. The last step of `windows` closes the
-main window, so it ends without a capture.
+main window, so it ends without a capture. `quit` leaves one capture; more mean
+that Cmd+Q failed.
 
 Static build: the same with `-B build-static -DKDX_AGAR_STATIC=ON`.
 
@@ -204,7 +203,8 @@ Behaviour to know:
 6. Buttons without a function yet: Commands, Address Book, Messages, Upload,
    New Folder, Rename, Delete, Search, Get Info, Move, Alias, Launch, Rooms,
    Topic, Post.
-7. A right click on the desktop of the single-window drivers opens Agar's own
+7. There is no menu bar, so no Edit or application menu.
+8. A right click on the desktop of the single-window drivers opens Agar's own
    menu. `!bgPopup` in the driver options turns it off.
 
 ## Code map
