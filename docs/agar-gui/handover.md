@@ -3,7 +3,8 @@
 Result of `docs/agar-gui-plan.md`, branch `agar-gui`, 2026-12-26.
 
 The prototype works headless on the G5 and looks like the original client.
-Nothing has been shown on a real screen yet, and nothing has run on the G4.
+On a real screen only the `sdl2gl` benchmark has been run, by the user, and
+nothing has run on the G4.
 
 ## Milestones
 
@@ -21,7 +22,8 @@ Nothing has been shown on a real screen yet, and nothing has run on the G4.
 
 ## Not verified
 
-- Anything on screen: `sdl2gl`, `cocoa`, real mouse and keyboard input.
+- `sdl2gl` on screen beyond the benchmark: its look, and real mouse and
+  keyboard input.
 - The `cocoa` mode as a whole: borderless windows, dragging, idle CPU use.
 - Speed on the 1.42 GHz G4, so the goal "runs acceptably on a G4" is open.
 - Modern macOS and 10.5.8.
@@ -82,6 +84,11 @@ In `docs/agar-gui/shots/`, all 1280x900 from the G5 under `sdl2fb`:
 
 ## Timing
 
+On screen, run by the user from the staged folder on the G5 (2.3 GHz, GeForce
+6600), `sdl2gl`, 1280x900, default folder: 24.91 ms per frame. This includes
+the buffer swap; whether the swap waits for the display was not checked.
+
+Headless with SDL's dummy driver, so without any cost of showing the picture.
 `--bench 200`, G5, `sdl2fb`, 1280x900, four windows open:
 
 | Case | ms per frame |
