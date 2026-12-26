@@ -23,6 +23,18 @@ Then the wrappers resolve against `sysroot/root`:
 
 Edit the `R=` path at the top of each script to point at your `sysroot/root`.
 
+## Keeping the server on 127.0.0.1
+
+The server listens on every interface and has no setting for it. `bindlo.c` is
+a preload library that redirects its `bind()` to the loopback address:
+
+    gcc -m32 -shared -fPIC -nostdlib -O1 -o bindlo.so research/bindlo.c
+    LD_PRELOAD=$PWD/bindlo.so research/run32.sh ./KDXServer.lexe
+
+The server still prints the machine's addresses when it starts; `ss -ltn`
+shows where it really listens. On its first run it asks on standard input for
+an administrator login, a password (twice) and whether guests may connect.
+
 ## Headless GUI client
 
 The client is an X11 app with a custom toolkit and **no window-manager
