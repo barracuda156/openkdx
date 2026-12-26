@@ -24,7 +24,7 @@ run on the G4.
 
 - `sdl2gl`: looks fine.
 - `cocoa`: windows have no system title bar, as intended. They could not be
-  resized. A resize corner was added, not yet checked on screen.
+  resized. A resize corner was added; it works, and so does the zoom box.
 - Cmd+C and Cmd+V did not work. After a first fix, pasting from the text
   field's menu worked, so the system clipboard can be read.
 - Typed text went to Terminal instead of the program. After a second fix,
@@ -32,14 +32,10 @@ run on the G4.
 - Cmd+Q was missing. Added; tested with `--script quit`, not yet on screen.
 - `cocoa`: dragging works. CPU use is 4% with the simulated chat running.
 - `cocoa`: the File Browser's title bar stayed red for seconds after a switch
-  to the chat window. Fixed, not yet checked on screen.
+  to the chat window. Fixed and confirmed.
 
 ## Not verified
 
-- `cocoa`: the resize corner and the zoom box. Both now size the window through
-  AppKit (`KdxCocoaSetGeometry()`), which has only been compiled. The rest of
-  the resizing code is the same for all drivers and is tested by `--script
-  windows`.
 - `cocoa`: copying into other programs and typing after a return with Cmd+Tab
   were on the list for the check that the user answered with "it works", but
   not confirmed one by one.
@@ -214,20 +210,19 @@ Behaviour to know:
 
 ## Open issues, most important first
 
-1. The rest of the on-screen checks, listed under "Not verified".
-2. Timing on the G4. If `sdl2fb` or `sdl2gl` is too slow there, start with the
+1. Timing on the G4. If `sdl2fb` or `sdl2gl` is too slow there, start with the
    text blit above.
-3. Windows resize only from the bottom right corner, and under `cocoa` the
+2. Windows resize only from the bottom right corner, and under `cocoa` the
    pointer does not change there.
-4. In Cocoa mode window positions assume a screen of about 1280x900, and Agar
+3. In Cocoa mode window positions assume a screen of about 1280x900, and Agar
    places windows relative to the main display only.
-5. The path label is up to 2 pixels taller for some names, which shifts the
+4. The path label is up to 2 pixels taller for some names, which shifts the
    list below it.
-6. Buttons without a function yet: Commands, Address Book, Messages, Upload,
+5. Buttons without a function yet: Commands, Address Book, Messages, Upload,
    New Folder, Rename, Delete, Search, Get Info, Move, Alias, Launch, Rooms,
    Topic, Post.
-7. There is no menu bar, so no Edit or application menu.
-8. A right click on the desktop of the single-window drivers opens Agar's own
+6. There is no menu bar, so no Edit or application menu.
+7. A right click on the desktop of the single-window drivers opens Agar's own
    menu. `!bgPopup` in the driver options turns it off.
 
 ## Code map
