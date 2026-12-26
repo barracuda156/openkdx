@@ -1,0 +1,58 @@
+#include "app.hpp"
+#include "headless.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+static void usage(FILE *to)
+{
+	std::fputs("usage: kdx-agar [--driver SPEC] [--shot FILE [--after MS]]\n", to);
+}
+
+static bool parse(int argc, char *argv[], Options &o)
+{
+	for (int i = 1; i < argc; i++) {
+		const std::string arg = argv[i];
+		if (i + 1 == argc)
+			return false;
+		const char *value = argv[++i];
+		if (arg == "--driver")
+			o.driver = value;
+		else if (arg == "--shot")
+			o.shot = value;
+		else if (arg == "--after")
+			o.afterMs = std::atoi(value);
+		else
+			return false;
+	}
+	return true;
+}
+
+int main(int argc, char *argv[])
+{
+	if (argc == 2 && std::strcmp(argv[1], "--help") == 0) {
+		usage(stdout);
+		return 0;
+	}
+	Options options;
+	if (!parse(argc, argv, options)) {
+		usage(stderr);
+		return 2;
+	}
+	if (AG_InitCore("kdx-agar", 0) == -1 ||
+	    AG_InitGraphics(options.driver.empty() ? nullptr : options.driver.c_str()) == -1) {
+		std::fprintf(stderr, "kdx-agar: %s\n", AG_GetError());
+		return 1;
+	}
+
+	int status;
+	{
+		App app(options);
+		scheduleHeadless(app);
+		status = AG_EventLoop();
+	}
+	AG_DestroyGraphics();
+	AG_Destroy();
+	return status;
+}

@@ -18,3 +18,4 @@ find_package(Threads REQUIRED)
 enable_testing()
 
 add_subdirectory(core)
+add_subdirectory(gui/agar)
