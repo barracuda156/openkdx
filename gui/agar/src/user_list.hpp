@@ -9,17 +9,29 @@
 
 class App;
 
-// Each user on a row of their own colours, with their icon. A double click
-// or "Private Message..." on the context menu opens a private message.
-struct UserList {
-	explicit UserList(App &app);
+// A list of users, each on a row of their own colours with their icon. A
+// double click or "Private Message..." on the context menu opens a private
+// message.
+struct UserRows {
+	UserRows(App &app, void *parent);
 
-	void apply(const kdx::UserListChanged &change);
+	void apply(const std::vector<kdx::User> &users);
 	void openPrivateMessage();
 	void showContextMenu(int row, int x, int y);
 
 	App &app;
-	AG_Window *window;
 	KdxList *list;
 	std::vector<kdx::User> shown;
+};
+
+struct UserList {
+	explicit UserList(App &app);
+
+	void apply(const kdx::UserListChanged &change) { rows.apply(change.users); }
+
+	AG_Window *window;
+	UserRows rows;
+
+private:
+	UserList(App &app, WindowParts parts);
 };

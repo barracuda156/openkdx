@@ -5,19 +5,32 @@
 // AG_Editable lays out its whole text on every draw.
 constexpr std::size_t kMaxLines = 500;
 
-ChatWindow::ChatWindow(kdx::Client &c) : client(c)
+constexpr int kUsersWidth = 170;
+
+ChatWindow::ChatWindow(App &app, kdx::Client &c) : client(c)
 {
-	auto [win, body] = makeWindow("Public Chat");
+	auto [win, body] = makeWindow("KDX Chat");
 	window = win;
 
-	log = makeTextView(body);
+	AG_Box *panes = AG_BoxNewHoriz(body, AG_BOX_EXPAND);
+	AG_Box *left = AG_BoxNewVert(panes, AG_BOX_EXPAND);
+	log = makeTextView(left);
 
-	AG_Box *row = makeButtonRow(body);
+	AG_Box *row = makeButtonRow(left);
 	input = makeTextbox(row, AG_TEXTBOX_HFILL);
 	AG_SetEvent(input, "textbox-return", call<&ChatWindow::send>, "%p", this);
 	makeButton(row, "Send", call<&ChatWindow::send>, this);
 
-	placeWindow(window, 96, 342, 540, 260);
+	AG_Box *right = AG_BoxNewVert(panes, AG_BOX_VFILL);
+	AG_BoxSizeHint(right, kUsersWidth, -1);
+	users.emplace(app, right);
+
+	placeWindow(window, 96, 342, 600, 300);
+}
+
+void ChatWindow::setSessionName(const std::string &name)
+{
+	setCaption(window, name.empty() ? "KDX Chat" : "Chat: " + name);
 }
 
 void ChatWindow::apply(const kdx::ChatLine &line)

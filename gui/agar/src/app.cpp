@@ -40,7 +40,7 @@ std::string unreadable(const std::string &address)
 
 App::App(const Options &options)
     : options_(options), client_(kdx::makeClient()), toolbar(*this), files(*this, *client_),
-      chat(*client_), users(*this), news(*client_), addressBook(*this),
+      chat(*this, *client_), users(*this), news(*client_), addressBook(*this),
       connectWindow(ServerWindow::Connect,
                     [this](const kdx::Bookmark &values) { return submitConnect(values); }),
       bookmarkWindow(ServerWindow::Bookmark,
@@ -283,6 +283,7 @@ void App::apply(const kdx::Event &event)
 		               for (AG_Window *w : {users.window, chat.window, files.window})
 			               AG_WindowShow(w);
 		               files.setSessionName(sessionName_);
+		               chat.setSessionName(sessionName_);
 		               files.openPath(options_.path);
 		               news.refresh();
 		               if (sessionBookmark_ != -1) {
@@ -295,6 +296,9 @@ void App::apply(const kdx::Event &event)
 	               [this](const kdx::Disconnected &e) {
 		               files.clear();
 		               news.clear();
+		               chat.setSessionName("");
+		               users.apply({});
+		               chat.apply(kdx::UserListChanged{});
 		               if (abandoned_ > 0) {
 			               abandoned_--;
 			               return;
@@ -321,7 +325,10 @@ void App::apply(const kdx::Event &event)
 	               },
 	               [this](const kdx::Failure &e) { report(e); },
 	               [this](const kdx::DirListing &e) { files.apply(e); },
-	               [this](const kdx::UserListChanged &e) { users.apply(e); },
+	               [this](const kdx::UserListChanged &e) {
+		               users.apply(e);
+		               chat.apply(e);
+	               },
 	               [this](const kdx::TransferProgress &e) {
 		               transfers.apply(e, sessionName_);
 		               updateStatus();

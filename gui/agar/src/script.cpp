@@ -394,6 +394,7 @@ void showEveryColour(App &app)
 		change.users.push_back(u);
 	}
 	app.users.apply(change);
+	app.chat.apply(change);
 }
 
 void clickLocalEntry(LocalChooser &c, const std::string &name)
@@ -457,7 +458,7 @@ std::string scratchFile(const char *name, long size)
 
 void openPrivateMessageTo(App &app, const std::string &name)
 {
-	for (const kdx::User &u : app.users.shown) {
+	for (const kdx::User &u : app.users.rows.shown) {
 		if (u.name == name) {
 			app.openPrivateMessage(u);
 			return;
@@ -693,42 +694,42 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"start", [&app] { app.showUserList(); }, kLogin},
 		    {"select",
 		     [&app] {
-			     for (const kdx::User &u : app.users.shown)
+			     for (const kdx::User &u : app.users.rows.shown)
 				     std::printf("user %u \"%s\" text %06x background %06x icon %zu pixels\n",
 				                 static_cast<unsigned>(u.id), u.name.c_str(),
 				                 static_cast<unsigned>(u.foreground),
 				                 static_cast<unsigned>(u.background), u.icon.size());
 			     std::fflush(stdout);
-			     clickRow(app.users.list, 0);
+			     clickRow(app.users.rows.list, 0);
 		     }},
 		    {"double-click",
 		     [&app] {
-			     clickRow(app.users.list, 1);
-			     clickRow(app.users.list, 1);
+			     clickRow(app.users.rows.list, 1);
+			     clickRow(app.users.rows.list, 1);
 		     }},
 		    {"context",
 		     [&app] {
-			     contextOnRow(app.users.list, 0);
+			     contextOnRow(app.users.rows.list, 0);
 			     printMenu("on a user");
 			     choose("Private Message...");
 		     }},
 		    {"context-control",
 		     [&app] {
-			     contextOnRow(app.users.list, 1, true);
+			     contextOnRow(app.users.rows.list, 1, true);
 			     printMenu("on a user, with Control");
 			     KdxMenuClose();
 		     }},
 		    {"context-empty",
 		     [&app] {
-			     contextOnEmpty(app.users.list);
+			     contextOnEmpty(app.users.rows.list);
 			     printMenu("on the empty area");
 		     }},
 		    {"every-colour",
 		     [&app] {
 			     showEveryColour(app);
-			     clickRow(app.users.list, 1);
+			     clickRow(app.users.rows.list, 1);
 		     }},
-		    {"selected-on-black", [&app] { clickRow(app.users.list, 2); }},
+		    {"selected-on-black", [&app] { clickRow(app.users.rows.list, 2); }},
 		};
 	if (script == "list")
 		return {

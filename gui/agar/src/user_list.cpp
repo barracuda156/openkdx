@@ -4,28 +4,25 @@
 #include "icons.hpp"
 #include "widgets/kdx_menu.hpp"
 
-UserList::UserList(App &a) : app(a)
+UserRows::UserRows(App &a, void *parent) : app(a)
 {
-	auto [win, body] = makeWindow("KDX User List");
-	window = win;
-	list = KdxListNew(body);
+	list = KdxListNew(parent);
 	KdxListAddColumn(list, "Name", 0);
 	KdxListHideHeader(list);
 	// The icon, a pixel above and below it, and a line between the rows.
 	KdxListSetRowHeight(list, kdx::kUserIconSide + 3);
-	AG_SetEvent(list, "list-activated", call<&UserList::openPrivateMessage>, "%p", this);
+	AG_SetEvent(list, "list-activated", call<&UserRows::openPrivateMessage>, "%p", this);
 	AG_SetEvent(list, "list-context", [](AG_Event *event) {
-		static_cast<UserList *>(AG_PTR(1))->showContextMenu(AG_INT(2), AG_INT(3), AG_INT(4));
+		static_cast<UserRows *>(AG_PTR(1))->showContextMenu(AG_INT(2), AG_INT(3), AG_INT(4));
 	}, "%p", this);
-	placeWindow(window, 1040, 40, 230, 260);
 }
 
-void UserList::apply(const kdx::UserListChanged &change)
+void UserRows::apply(const std::vector<kdx::User> &users)
 {
 	const int row = KdxListSelected(list);
 	const auto keep = row != -1 ? shown[row].id : 0;
 	int selectedRow = -1;
-	shown = change.users;
+	shown = users;
 
 	KdxListClearIcons(list);
 	std::vector<KdxListRow> rows;
@@ -46,14 +43,14 @@ void UserList::apply(const kdx::UserListChanged &change)
 	KdxListSelect(list, selectedRow);
 }
 
-void UserList::openPrivateMessage()
+void UserRows::openPrivateMessage()
 {
 	const int row = KdxListSelected(list);
 	if (row != -1)
 		app.openPrivateMessage(shown[row]);
 }
 
-void UserList::showContextMenu(int row, int x, int y)
+void UserRows::showContextMenu(int row, int x, int y)
 {
 	if (row == -1)
 		return;
@@ -61,4 +58,13 @@ void UserList::showContextMenu(int row, int x, int y)
 	item.label = "Private Message...";
 	item.action = [this, user = shown[row]] { app.openPrivateMessage(user); };
 	KdxMenuPopup(list, x, y, {item});
+}
+
+UserList::UserList(App &a) : UserList(a, makeWindow("KDX User List"))
+{
+}
+
+UserList::UserList(App &a, WindowParts parts) : window(parts.window), rows(a, parts.body)
+{
+	placeWindow(window, 1040, 40, 230, 260);
 }
