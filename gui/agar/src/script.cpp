@@ -467,6 +467,20 @@ void openPrivateMessageTo(App &app, const std::string &name)
 	AG_FatalErrorV("KDX", ("no user " + name).c_str());
 }
 
+void mustBeShown(AG_Window *window, bool shown, const char *what)
+{
+	if ((window->visible != 0) != shown)
+		AG_FatalErrorV("KDX", (std::string(what) + ": the window is " +
+		                       (shown ? "not shown" : "still shown")).c_str());
+}
+
+void mustBeText(const std::string &text, const std::string &wanted, const char *what)
+{
+	if (text != wanted)
+		AG_FatalErrorV("KDX", (std::string(what) + ": \"" + text + "\" instead of \"" +
+		                       wanted + "\"").c_str());
+}
+
 struct Step {
 	const char *name;
 	std::function<void()> action;
@@ -1110,6 +1124,54 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"still-running", [] {}},
 		};
 	}
+	if (script == "shortcuts")
+		return {
+		    {"command-k", [] { command(SDL_SCANCODE_K); }},
+		    {"command-w-closes-it",
+		     [&app] {
+			     mustBeShown(app.connectWindow.window, true, "KDX Connect after Command+K");
+			     command(SDL_SCANCODE_W);
+		     }},
+		    {"command-b",
+		     [&app] {
+			     mustBeShown(app.connectWindow.window, false, "KDX Connect after Command+W");
+			     command(SDL_SCANCODE_B);
+		     }},
+		    {"windows",
+		     [&app] {
+			     mustBeShown(app.addressBook.window, true, "Address Book after Command+B");
+			     for (SDL_Scancode code :
+			          {SDL_SCANCODE_T, SDL_SCANCODE_F, SDL_SCANCODE_N, SDL_SCANCODE_U})
+				     command(code);
+		     }},
+		    {"button-bar-stays",
+		     [&app, toolbar] {
+			     for (AG_Window *w : {app.transfers.window, app.files.window, app.news.window,
+			                          app.users.window})
+				     mustBeShown(w, true, "a window after its Command key");
+			     AG_WindowFocus(toolbar);
+			     AG_WindowProcessQueued();
+			     command(SDL_SCANCODE_W);
+		     }},
+		    {"edit-commands",
+		     [&app, toolbar] {
+			     mustBeShown(toolbar, true, "the button bar after Command+W");
+			     app.showChat();
+			     AG_WindowProcessQueued();
+			     clickOn(app.chat.input);
+			     type("one two");
+			     app.editSelectAll();
+			     app.editCopy();
+			     key(AG_KEY_END);
+			     app.editPaste();
+			     mustBeText(textOf(app.chat.input), "one twoone two", "Select All, Copy, Paste");
+			     app.editSelectAll();
+			     app.editCut();
+			     mustBeText(textOf(app.chat.input), "", "Select All, Cut");
+			     app.editPaste();
+			     mustBeText(textOf(app.chat.input), "one twoone two", "Paste after Cut");
+		     }},
+		};
 	if (script == "quit")
 		return {
 		    {"start", [] {}},

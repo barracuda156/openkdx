@@ -9,6 +9,11 @@ static const char kAbout[] = "openkdx\n\n"
                              "A free, clean-room client for Haxial KDX servers.\n\n"
                              "The windows are drawn with the Agar toolkit.";
 
+void App::showAbout()
+{
+	showMessage(kAbout);
+}
+
 void App::showCommands()
 {
 	std::vector<KdxMenuItem> items;
@@ -34,7 +39,7 @@ void App::showCommands()
 	for (const auto &[label, show] : windows)
 		items.push_back({label, [this, show = show] { (this->*show)(); }});
 	items.push_back({});
-	items.push_back({"About", [this] { showMessage(kAbout); }});
+	items.push_back({"About", [this] { showAbout(); }});
 	items.push_back({"Exit", [this] { quit(); }});
 
 	const AG_Widget *button = AGWIDGET(toolbar.commands);

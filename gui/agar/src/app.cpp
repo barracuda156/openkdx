@@ -1,5 +1,7 @@
 #include "app.hpp"
 
+#include "top_menu.hpp"
+
 #include <cctype>
 #include <ctime>
 
@@ -51,6 +53,7 @@ App::App(const Options &options)
 		AG_FatalError(nullptr);
 
 	AG_WindowShow(toolbar.window);
+	installTopMenu(*this);
 	loadBook();
 
 	const kdx::ConnectOptions &server = options_.server;
@@ -150,6 +153,31 @@ void App::report(const kdx::Failure &failure)
 	if (gap != std::string::npos)
 		text.replace(gap, 2, " ");
 	chat.addNotice(text);
+}
+
+bool App::canCloseFocusedWindow() const
+{
+	return agWindowFocused != nullptr && agWindowFocused != toolbar.window;
+}
+
+void App::closeFocusedWindow()
+{
+	if (canCloseFocusedWindow())
+		AG_PostEvent(agWindowFocused, "window-close", nullptr);
+}
+
+// As if typed with Command held, to the widget that has the keyboard.
+void App::commandKey(AG_KeySym key)
+{
+	AG_Window *win = agWindowFocused;
+	if (win == nullptr)
+		return;
+	AG_Keyboard *kbd = AGWIDGET(win)->drv->kbd;
+	const Uint held = kbd->modState;
+	kbd->modState = AG_KEYMOD_LMETA;
+	AG_ProcessKey(kbd, win, AG_KEY_PRESSED, key, 0);
+	AG_ProcessKey(kbd, win, AG_KEY_RELEASED, key, 0);
+	kbd->modState = held;
 }
 
 void App::updateStatus()

@@ -48,7 +48,17 @@ public:
 	void showNews() { showAndFocus(news.window); }
 	void showTransfers() { showAndFocus(transfers.window); }
 	void showUserList() { showAndFocus(users.window); }
+	void showAbout();
 	void quit() { AG_Terminate(0); }
+
+	// For the menu bar. The window that has the keyboard, unless it is the
+	// button bar, whose closing ends the program.
+	bool canCloseFocusedWindow() const;
+	void closeFocusedWindow();
+	void editCut() { commandKey(AG_KEY_X); }
+	void editCopy() { commandKey(AG_KEY_C); }
+	void editPaste() { commandKey(AG_KEY_V); }
+	void editSelectAll() { commandKey(AG_KEY_A); }
 
 	// The Address Book's buttons and its list, on the selected bookmark.
 	void newBookmark();
@@ -88,6 +98,7 @@ private:
 	bool submitBookmark(const kdx::Bookmark &values);
 	void connectTo(const kdx::ConnectOptions &server, const std::string &name, int bookmark);
 	void endSession();
+	void commandKey(AG_KeySym key);
 	void updateStatus();
 	void report(const kdx::Failure &failure);
 	void loadBook();
