@@ -10,6 +10,7 @@ cd "$(dirname "$0")/../../.." || exit 1
 tools=gui/agar/tools
 port=${PORT:-10777}; addr=127.0.0.1:$port; cli=$build/core/kdx-cli
 mkdir -p "$out" || exit 1
+out=$(cd "$out" && pwd)
 srv=$(cd "$out/.." && pwd)/srv
 
 server_pid() { ps ax | grep "[k]adexd --listen $addr" | awk '{print $1}'; }

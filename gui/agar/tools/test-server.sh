@@ -25,7 +25,7 @@ if [ ! -d "$dir/root" ]; then
 		"$tree/downloads/windows" "$tree/hotline and kdx archive" "$tree/server info"
 	echo "Files for the kdx-agar scripts." > "$tree/readme.txt"
 	sized "$tree/KDXClient.sit" 2150
-	sized "$tree/footage.mov" 65536
+	sized "$tree/footage.mov" 262144
 	sized "$tree/audio zone/theme.mp3" 4301
 	sized "$tree/audio zone/live sets/2002-11-08 warehouse.mp3" 57344
 	sized "$tree/downloads/index.html" 18
