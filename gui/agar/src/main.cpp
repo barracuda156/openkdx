@@ -2,6 +2,7 @@
 #include "headless.hpp"
 #ifdef __APPLE__
 #include "platform/cocoa_idle.h"
+#include "platform/mac_clipboard.h"
 #endif
 #include "skin.hpp"
 #include "ui.hpp"
@@ -58,6 +59,9 @@ int main(int argc, char *argv[])
 		usage(stderr);
 		return 2;
 	}
+#ifdef __APPLE__
+	KdxCommandKeyInstall();
+#endif
 	if (AG_InitCore("kdx-agar", 0) == -1 ||
 	    AG_InitGraphics(options.driver.empty() ? nullptr : options.driver.c_str()) == -1 ||
 	    !loadSkin(options.assets)) {
@@ -68,6 +72,8 @@ int main(int argc, char *argv[])
 #ifdef __APPLE__
 	if (std::strcmp(agDriverOps->name, "cocoa") == 0 && KdxCocoaIdleInstall() == -1)
 		std::fprintf(stderr, "kdx-agar: idle wait: %s\n", AG_GetError());
+	if (KdxClipboardInstall() == -1)
+		std::fputs("kdx-agar: no system clipboard\n", stderr);
 #endif
 	registerWidgets();
 

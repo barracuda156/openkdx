@@ -4,6 +4,8 @@
 #include "headless.hpp"
 #include "widgets/kdx_titlebar.hpp"
 
+#include <SDL.h>
+
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -79,6 +81,24 @@ void type(const char *text)
 		const unsigned char c = static_cast<unsigned char>(*text);
 		key(static_cast<AG_KeySym>(c), c);
 	}
+}
+
+// Through SDL's queue, to include what the driver does with modifier keys.
+void sdlKey(Uint32 type, SDL_Scancode code)
+{
+	SDL_Event e{};
+	e.type = type;
+	e.key.keysym.scancode = code;
+	e.key.keysym.sym = SDL_GetKeyFromScancode(code);
+	SDL_PushEvent(&e);
+}
+
+void command(SDL_Scancode code)
+{
+	sdlKey(SDL_KEYDOWN, SDL_SCANCODE_LGUI);
+	sdlKey(SDL_KEYDOWN, code);
+	sdlKey(SDL_KEYUP, code);
+	sdlKey(SDL_KEYUP, SDL_SCANCODE_LGUI);
 }
 
 AG_Button *findButton(void *parent, const std::string &label)
@@ -214,6 +234,24 @@ std::vector<Step> steps(App &app, const std::string &script)
 		    {"incoming", [] {}, 9000},
 		    {"disconnect", [&app] { press(app.toolbar.window, "Connect..."); }},
 		    {"reconnect", [&app] { press(app.toolbar.window, "Connect..."); }},
+		};
+	if (script == "clipboard")
+		return {
+		    {"type", [&app] { app.showChat(); clickOn(app.chat.input); type("one two "); }},
+		    {"copy-all", [] { command(SDL_SCANCODE_A); command(SDL_SCANCODE_C); }},
+		    {"paste-twice",
+		     [] {
+			     key(AG_KEY_END);
+			     command(SDL_SCANCODE_V);
+			     command(SDL_SCANCODE_V);
+		     }},
+		    {"cut-all", [] { command(SDL_SCANCODE_A); command(SDL_SCANCODE_X); }},
+		    {"paste-cut-text", [] { command(SDL_SCANCODE_V); }},
+		    {"plain-v",
+		     [] {
+			     sdlKey(SDL_KEYDOWN, SDL_SCANCODE_V);
+			     sdlKey(SDL_KEYUP, SDL_SCANCODE_V);
+		     }},
 		};
 	if (script == "windows")
 		return {

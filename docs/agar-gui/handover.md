@@ -3,8 +3,8 @@
 Result of `docs/agar-gui-plan.md`, branch `agar-gui`, 2026-12-26.
 
 The prototype works headless on the G5 and looks like the original client.
-On a real screen only the `sdl2gl` benchmark has been run, by the user, and
-nothing has run on the G4.
+The user has run it on a real screen under `sdl2gl` and `cocoa`; nothing has
+run on the G4.
 
 ## Milestones
 
@@ -16,15 +16,27 @@ nothing has run on the G4.
 | M3 windows | done | 6027a1f |
 | M4 title bar | done; dragging tested with synthetic events only | d3b30b6 |
 | M5 list | done | 19f8fe5 |
-| M6 Cocoa and timing | partly: the Cocoa code compiles but has never run, and there is no G4 timing because `ssh mini` refused the connection on each of three tries | b8f6393 |
+| M6 Cocoa and timing | partly: there is no G4 timing because `ssh mini` refused the connection on each of three tries | b8f6393 |
 | Stretch: News, File Transfers | done | bd2ff76 |
 | M7 cleanup and handover | done | the commit with this file |
 
+## Checked on screen by the user (2026-12-26)
+
+- `sdl2gl`: looks fine.
+- `cocoa`: windows have no system title bar, as intended. They cannot be
+  resized (open issue 3).
+- Cmd+C and Cmd+V did not work. Fixed afterwards, see below; the fix has not
+  been checked on screen.
+
 ## Not verified
 
-- `sdl2gl` on screen beyond the benchmark: its look, and real mouse and
-  keyboard input.
-- The `cocoa` mode as a whole: borderless windows, dragging, idle CPU use.
+- The system clipboard: copy and paste between this program and others. The
+  build user has no pasteboard over ssh, so `src/platform/mac_clipboard.m` has
+  only been compiled. The shortcuts themselves are tested by `--script
+  clipboard`, which sends SDL key events.
+- `cocoa`: dragging, idle CPU use, and typing after switching to another
+  program with Cmd+Tab. From the source, the driver may miss the release of
+  Command then and ignore typing until another modifier key is pressed.
 - Speed on the 1.42 GHz G4, so the goal "runs acceptably on a G4" is open.
 - Modern macOS and 10.5.8.
 
@@ -44,7 +56,7 @@ gui/agar/tools/run-headless.sh build 1280x900 --bench 200
 ```
 
 Scripts: `browse`, `chat`, `windows`, `list` (with `--path "/downloads/big
-list"`), `news`, `transfers`. They send pointer and key events through the
+list"`), `news`, `transfers`, `clipboard`. They send pointer and key events through the
 driver and write one capture per step. The last step of `windows` closes the
 main window, so it ends without a capture.
 
@@ -117,6 +129,9 @@ not use this code.
 - Extra option `--path` (folder to open first), used for the long list.
 - The chat log keeps the last 500 lines.
 
+- System clipboard and Command shortcuts were added, although section 4 of the
+  plan leaves the clipboard out, because the user reported them missing.
+
 ## Agar 1.7.1 findings
 
 Line numbers are from the 1.7.1 source, directory `gui/`.
@@ -143,6 +158,13 @@ Bugs:
 - `stylesheet.c:231`: wrong length when a comment is removed from a line, so
   `kdx.css` keeps comments on lines of their own. Found by reading.
 
+- `drv_sdl2_common.c:905`: the SDL2 drivers report Command as `AG_KEY_LGUI`,
+  which `AG_KeyboardUpdate()` does not count as a modifier, while the macOS key
+  table in `keymap.c:767` expects Meta. Cmd+C types a "c". Our SDL event filter
+  renames the key.
+- `drv_cocoa.m:1752`, `drv_sdl2gl.c:769`, `drv_sdl2fb.c:1813`: no clipboard
+  functions, so copy and paste stay inside the program. We fill these slots.
+
 Behaviour to know:
 
 - `widget.c:1359`: a widget whose child has the focus counts as focused, so
@@ -160,7 +182,7 @@ Behaviour to know:
 
 ## Open issues, most important first
 
-1. The on-screen checks in section 8 of the plan.
+1. The rest of the on-screen checks, listed under "Not verified".
 2. Timing on the G4. If `sdl2fb` or `sdl2gl` is too slow there, start with the
    text blit above.
 3. Borderless Cocoa windows cannot be resized by hand, only zoomed. That needs
