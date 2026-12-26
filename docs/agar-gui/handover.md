@@ -36,8 +36,9 @@ run on the G4.
 
 ## Not verified
 
-- `cocoa`: copying into other programs and typing after a return with Cmd+Tab were on the list for the
-  check that the user answered with "it works", but not confirmed one by one.
+- `cocoa`: copying into other programs and typing after a return with Cmd+Tab
+  were on the list for the check that the user answered with "it works", but
+  not confirmed one by one.
 - Speed on the 1.42 GHz G4, so the goal "runs acceptably on a G4" is open.
 - Modern macOS and 10.5.8.
 
