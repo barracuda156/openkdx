@@ -1022,6 +1022,51 @@ void folderRules()
 	CHECK(listOf(user, {"Box"}).items.size() == 4);
 }
 
+// HFS+ opens an item under names that differ in case or in characters it
+// ignores. Elsewhere such names open nothing, and that is as good.
+void spellings()
+{
+	removeAll(at("spelt"));
+	for (const char *f : {"", "/.Trash", "/Box [DB]"})
+		CHECK(::mkdir((at("spelt") + f).c_str(), 0755) == 0);
+	writeFile(at("spelt/.Trash/gone.txt"), "gone");
+	writeFile(at("spelt/.hidden"), "hidden");
+	writeFile(at("spelt/Box [DB]/secret.txt"), "secret");
+	const std::string ignored = "\xe2\x80\x8c"; // U+200C
+	const std::string trash = ignored + ".Trash", box = "BOX [D" + ignored + "B]";
+	const bool folds = exists(at("spelt/" + box));
+
+	std::string error;
+	Share share(at("spelt"), false);
+	CHECK(share.open(error));
+	FakeHub hub;
+	hub.shareStore = &share;
+	FakeSession &user = hub.login("user");
+	user.allowAll();
+
+	CHECK(refused(one(user, op::kGetFileList, *buildGetFileList({trash})), err::kNoFolder));
+	CHECK(refused(one(user, op::kGetFileInfo, *buildPath({trash})), err::kNoItem));
+	CHECK(refused(one(user, op::kGetFileInfo, *buildPath({ignored + ".hidden"})), err::kNoItem));
+	srv::DownloadFile file;
+	CHECK(!share.openDownload({ignored + ".hidden"}, file).ok());
+	CHECK(!share.openDownload({trash, "gone.txt"}, file).ok());
+	CHECK(!share.rename({ignored + ".hidden"}, "seen.txt").ok() && !exists(at("spelt/seen.txt")));
+
+	srv::Rights have = 0;
+	CHECK(share.rightsIn({box}, 1, have).ok());
+	CHECK(((have & srv::right::kSeeContent) == 0) == folds);
+	const Sent x = one(user, op::kGetFileList, *buildGetFileList({box}));
+	CHECK(x.kind == Sent::Refused || x.payload.empty());
+
+	srv::UploadFile first, second;
+	CHECK(share.beginUpload({}, "Same.bin", 10, false, first).ok());
+	const ErrorCode again = share.beginUpload({}, "sAME.bin", 10, false, second);
+	CHECK(folds ? same(again, err::kTaken) : again.ok());
+	::close(first.fd);
+	if (again.ok())
+		::close(second.fd);
+}
+
 } // namespace
 
 int main()
@@ -1043,6 +1088,7 @@ int main()
 	uploads();
 	handlers();
 	folderRules();
+	spellings();
 
 	removeAll(scratch);
 	CHECK(!exists(scratch));

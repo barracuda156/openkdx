@@ -173,8 +173,8 @@ and the meaning of `+0x2c`; the 401 record of an alias beyond its kind word;
 the guessed media types; the padding of `exttype/` in a 413; the case rule for
 extensions; every error code and the 0/0 of the writes; what the original does
 with a Latin-1 name; and the listing order. The behaviour on Mac OS X (birth
-time, case-insensitive renames, `/tmp` behind a link, names on disk) was
-written for but only run on Linux.
+time, case-insensitive renames, `/tmp` behind a link, names on disk) is
+tested on 10.6.8 PowerPC with the unit tests and `kdx-cli` only.
 
 ## Interface notes for the lead
 
