@@ -3,6 +3,9 @@ dist/
 *.lexe
 *.zip
 
+# Text of Haxial's client manual, kept locally for reference (copyright).
+docs/kdx-client-docs.txt
+
 # Extracted runtime sysroots / toolchain (third-party Ubuntu/Debian packages).
 sysroot/
 research/*-dbg.lexe
