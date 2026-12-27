@@ -11,6 +11,13 @@ session layer. Transfers (412 to 418) are the lead's; this part gives them
 `openDownload()`, `beginUpload()`, `finishUpload()`, `abandonUpload()` and the
 412, 413, 415 and 416 payloads.
 
+The original client moves a whole folder over one transfer connection: 400
+and 412 for a download, 402 and 415 for an upload, one after another. The
+402 it sends there has no name, and its path is that of the new folder itself.
+The same requests are answered on both kinds of connection, by the same rules.
+When it uploads a folder again, it goes on after each 3/115 and so sends only
+what is missing; any other error ends the upload.
+
 ## What it keeps on disk
 
 Nothing but the shared folder itself, and two kinds of hidden item in it:
@@ -88,11 +95,27 @@ folder, the number of items a listing of it shows (inferred from the four
 captured folders, which give 4, 2, 6 and 3); the type string is `folder`,
 `alias/folder` or the 413 type of the file. The root is named `Default`.
 
-The writes answer 0/0. What the original sends for them is not recorded
-anywhere. Errors: a missing folder 3/104, a missing item 3/102 (3/103 for a
-download), a name in use 1/13, a folder moved into itself and a rename of the
-root 1/2, and 1/20 for what the file system refuses, for a move across
-volumes, and for a folder that holds an upload in progress.
+The writes answer 0/0, as the original 1.620 does. The error codes were read
+off the same server, on loopback, with requests of each kind:
+
+| Error | When |
+|---|---|
+| 3/102 | a missing item; a missing destination of a 402 or a 415 |
+| 3/103 | a missing file in a 412 |
+| 3/104 | a missing folder in a 400, 403, 405 or 407 |
+| 3/106 | a 412 for a folder |
+| 3/107 | a file where a folder belongs |
+| 3/115 | a name in use, for a 402, 407, 411 and 415 |
+| 3/118 | a name that cannot be, for a 402 and 411 |
+| 1/2 | a folder moved into itself |
+
+An alias whose name is in use is made as `name alias`, and only a third is
+refused with 3/115. A `/` in the name of an upload becomes `-`. Both are the
+original's behaviour. Not read off it, and chosen here: 1/2 for a rename of the
+root, 0/0 for a rename to the same name (the original answers 3/115), 1/10 for
+a path that cannot be, 3/118 for a name that begins with a dot, and 1/20 for
+what the file system refuses, for a move across volumes, and for a folder
+that holds an upload in progress.
 
 No 401 is pushed after a change. kadex's server pushes one; its own comments
 say that this copies its earlier Python server and that nothing about the
@@ -115,10 +138,10 @@ as kadex's alone.
   the next 421. It never follows a link.
 - `finishUpload()` refuses (1/2) a partial whose size is not the declared
   size, and keeps it for a later attempt; kadex does the same. It also refuses
-  (1/13) when the target appeared meanwhile and `replace` was not given, or is
-  not a regular file. The modification time is set with `utimes()`; the
-  creation time of an upload cannot be set portably and is not.
-- A second `beginUpload()` of the same file is refused with 1/13. Files are
+  (3/115) when the target appeared meanwhile. An upload never overwrites
+  anything, for anybody, as on the original. The modification time is set with
+  `utimes()`; the creation time of an upload cannot be set portably and is not.
+- A second `beginUpload()` of the same file is refused with 3/115. Files are
   compared by device and inode, so two spellings of one name count as one.
 - Moving, renaming or trashing a folder that holds an upload in progress is
   refused with 1/20.
@@ -141,7 +164,7 @@ the default. Class 0 may do everything everywhere. Each request asks for:
 | 400 | see and see content in the folder around it, see in the folder itself; without see content there the list is empty |
 | 409 | see and see content in the folder around it; a folder whose content may not be seen counts 0 items |
 | 412 | read in the item's folder and, for an alias, also in its target's |
-| 415 | create files; to replace a file also modify contents, and *Can Delete* |
+| 415 | create files |
 | 402 | create folders |
 | 403 | alias out of the source, alias into the destination |
 | 407 | move out of the source, move into the destination |
@@ -168,11 +191,13 @@ A refusal is 1/20. The original refused a 402 at the root with 3/118.
 
 ## Not verified
 
-Nothing here has met the original client. In particular: the 410 lead bytes
-and the meaning of `+0x2c`; the 401 record of an alias beyond its kind word;
-the guessed media types; the padding of `exttype/` in a 413; the case rule for
-extensions; every error code and the 0/0 of the writes; what the original does
-with a Latin-1 name; and the listing order. The behaviour on Mac OS X (birth
+The original Linux client (1.620) lists, shows the info of a file and of an
+alias, renames, creates folders, deletes, and uploads and downloads files and
+whole folders with this server, and a guest sees an empty drop box. Not tried
+with it: moving, aliases, emptying the trash. Not known: the meaning of the
+410 lead bytes and of `+0x2c`; the guessed media types; the padding of
+`exttype/` in a 413; the case rule for extensions; what the original does with
+a Latin-1 name; and its listing order. The behaviour on Mac OS X (birth
 time, case-insensitive renames, `/tmp` behind a link, names on disk) is
 tested on 10.6.8 PowerPC with the unit tests and `kdx-cli` only.
 

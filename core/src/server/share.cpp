@@ -121,7 +121,7 @@ ErrorCode fromErrno(int e, ErrorCode missing)
 		return missing;
 	case EEXIST:
 	case ENOTEMPTY:
-		return err::kTaken;
+		return err::kExists;
 	case EINVAL:
 		return err::kInvalid;
 	default:
@@ -318,9 +318,9 @@ public:
 		if (!resolved(built, real))
 			return missing;
 		real = onDisk(real);
-		if (!reachable(real) || ::stat(real.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+		if (!reachable(real) || ::stat(real.c_str(), &st) != 0)
 			return missing;
-		return err::kOk;
+		return S_ISDIR(st.st_mode) ? err::kOk : err::kNotFolder;
 	}
 
 	// What a listing would show of entry, or false.
@@ -357,9 +357,8 @@ public:
 		if (!checked.ok())
 			return checked;
 		std::string parent;
-		const ErrorCode code = folder(Names(path.begin(), path.end() - 1), parent, missing);
-		if (!code.ok())
-			return code;
+		if (!folder(Names(path.begin(), path.end() - 1), parent, missing).ok())
+			return missing;
 		std::string at;
 		struct stat st;
 		return entry(parent, path.back(), at, st) && describe(at, out) ? err::kOk : missing;
@@ -606,7 +605,7 @@ ErrorCode Share::openDownload(const Names &path, DownloadFile &out)
 	if (!code.ok())
 		return code;
 	if (!S_ISREG(at.st.st_mode))
-		return err::kNoFile;
+		return err::kNotFile;
 	const int fd = ::open(at.target.c_str(), O_RDONLY | O_NONBLOCK);
 	if (fd < 0)
 		return fromErrno(errno, err::kNoFile);
@@ -625,21 +624,23 @@ ErrorCode Share::openDownload(const Names &path, DownloadFile &out)
 	return err::kOk;
 }
 
-ErrorCode Share::beginUpload(const Names &folder, const std::string &name, std::uint64_t size,
-                             bool replace, UploadFile &out)
+ErrorCode Share::beginUpload(const Names &folder, const std::string &given, std::uint64_t size,
+                             UploadFile &out)
 {
 	if (!open_)
 		return err::kDenied;
+	std::string name = given;
+	std::replace(name.begin(), name.end(), '/', '-');
 	if (files::judgeName(name) != NameKind::Good)
-		return files::kBadPath;
+		return err::kBadName;
 	std::string dir;
-	const ErrorCode code = Places(root_, followOutside_).folder(folder, dir, err::kNoFolder);
+	const ErrorCode code = Places(root_, followOutside_).folder(folder, dir, err::kNoItem);
 	if (!code.ok())
 		return code;
 	const std::string target = joined(dir, name);
 	struct stat st;
-	if (::lstat(target.c_str(), &st) == 0 && (!replace || !S_ISREG(st.st_mode)))
-		return err::kTaken;
+	if (::lstat(target.c_str(), &st) == 0)
+		return err::kExists;
 	const std::string partial = joined(dir, files::partialName(name));
 
 	int flags = O_WRONLY | O_CREAT | O_NONBLOCK;
@@ -657,7 +658,7 @@ ErrorCode Share::beginUpload(const Names &folder, const std::string &name, std::
 		           w.inode == static_cast<std::uint64_t>(st.st_ino);
 	    })) {
 		::close(fd);
-		return err::kTaken;
+		return err::kExists;
 	}
 	if (ok) {
 		held = static_cast<std::uint64_t>(st.st_size);
@@ -673,7 +674,7 @@ ErrorCode Share::beginUpload(const Names &folder, const std::string &name, std::
 		return err::kDenied;
 	}
 	settle(fd);
-	writing_.push_back({partial, target, size, replace, static_cast<std::uint64_t>(st.st_dev),
+	writing_.push_back({partial, target, size, static_cast<std::uint64_t>(st.st_dev),
 	                    static_cast<std::uint64_t>(st.st_ino)});
 	out.fd = fd;
 	out.held = held;
@@ -694,8 +695,8 @@ ErrorCode Share::finishUpload(const UploadFile &file, std::int64_t modified)
 		return err::kDenied;
 	if (static_cast<std::uint64_t>(st.st_size) != w.size)
 		return err::kInvalid;
-	if (::lstat(w.target.c_str(), &st) == 0 && (!w.replace || !S_ISREG(st.st_mode)))
-		return err::kTaken;
+	if (::lstat(w.target.c_str(), &st) == 0)
+		return err::kExists;
 	if (modified != 0)
 		stamp(w.partial, modified);
 	if (::rename(w.partial.c_str(), w.target.c_str()) != 0)
@@ -789,9 +790,9 @@ ErrorCode Share::createFolder(const Names &parent, const std::string &name)
 	if (!open_)
 		return err::kDenied;
 	if (files::judgeName(name) != NameKind::Good)
-		return files::kBadPath;
+		return err::kBadName;
 	std::string dir;
-	const ErrorCode code = Places(root_, followOutside_).folder(parent, dir, err::kNoFolder);
+	const ErrorCode code = Places(root_, followOutside_).folder(parent, dir, err::kNoItem);
 	if (!code.ok())
 		return code;
 	if (::mkdir(joined(dir, name).c_str(), 0755) != 0)
@@ -822,9 +823,11 @@ ErrorCode Share::createAliases(const Names &destination, const Names &parent, co
 		if (!places.entry(from, name, entry, st) || !places.describe(entry, at) ||
 		    !resolved(at.entry, target))
 			return err::kNoItem;
-		const std::string spot = joined(to, name);
+		std::string spot = joined(to, name);
 		if (::lstat(spot.c_str(), &st) == 0)
-			return err::kTaken;
+			spot += " alias";
+		if (::lstat(spot.c_str(), &st) == 0)
+			return err::kExists;
 		links.emplace_back(target, spot);
 	}
 	for (const auto &link : links)
@@ -902,7 +905,7 @@ ErrorCode Share::move(const Names &destination, const Names &parent, const Names
 				return err::kInvalid;
 		}
 		if (::lstat(spot.c_str(), &st) == 0)
-			return err::kTaken;
+			return err::kExists;
 		if (busy(entry))
 			return err::kDenied;
 		moves.emplace_back(entry, spot);
@@ -923,7 +926,7 @@ ErrorCode Share::rename(const Names &path, const std::string &newName)
 	if (!code.ok())
 		return code;
 	if (files::judgeName(newName) != NameKind::Good)
-		return files::kBadPath;
+		return err::kBadName;
 	const Places places(root_, followOutside_);
 	std::string dir;
 	code = places.folder(Names(path.begin(), path.end() - 1), dir, err::kNoItem);
@@ -938,7 +941,7 @@ ErrorCode Share::rename(const Names &path, const std::string &newName)
 	const std::string spot = joined(dir, newName);
 	if (::lstat(spot.c_str(), &there) == 0 &&
 	    (there.st_dev != own.st_dev || there.st_ino != own.st_ino))
-		return err::kTaken;
+		return err::kExists;
 	if (busy(entry))
 		return err::kDenied;
 	if (::rename(entry.c_str(), spot.c_str()) != 0)

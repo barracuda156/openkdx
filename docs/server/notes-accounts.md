@@ -59,6 +59,8 @@ The time of a login is noted at most once a minute for an account.
 
 ## Not verified
 
-Nothing here has met the original's account windows. The replies are checked
-against kadex's vectors, which come from the original server; the error codes
-are kadex's readings, not measurements of every case.
+In the original client the lists of accounts and of classes are right, and an
+account created there can log in. Not tried with it: changing or deleting an
+account, changing a class, and changing one's own password. The replies are
+checked against kadex's vectors, which come from the original server; the
+error codes are kadex's readings, not measurements of every case.

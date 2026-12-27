@@ -214,6 +214,11 @@ void wireRoundTrips()
 	owned = concat(owned, Bytes{'a', 'd', 'm', 'i', 'n'});
 	const auto withOwner = files::parseCreateFolder(owned);
 	CHECK(withOwner && withOwner->parent == Names({"a"}) && withOwner->name == "x");
+	// As the original client sent it while it uploaded a folder.
+	const auto whole = files::parseCreateFolder(
+	    unhex("0000000000000000000000000000000000000000001700000002"
+	          "00000c55706c6f616473205b554c5d000003786b62"));
+	CHECK(whole && whole->parent == Names({"Uploads [UL]"}) && whole->name == "xkb");
 
 	const auto rename = files::parseRename(*buildRename({"a", "b"}, cafe));
 	CHECK(rename && rename->path == Names({"a", "b"}) && rename->newName == cafe);
@@ -534,7 +539,7 @@ void listingAndLinks()
 	CHECK(share.list({"Empty"}, items).ok() && items.empty());
 
 	CHECK(same(share.list({"nowhere"}, items), err::kNoFolder));
-	CHECK(same(share.list({"hello.txt"}, items), err::kNoFolder));
+	CHECK(same(share.list({"hello.txt"}, items), err::kNotFolder));
 	CHECK(same(share.list({".secret"}, items), err::kNoFolder));
 	CHECK(same(share.list({"hid-link"}, items), err::kNoFolder));
 	CHECK(same(share.list({"out-dir"}, items), err::kNoFolder));
@@ -579,8 +584,8 @@ void listingAndLinks()
 	CHECK(share.openDownload({"README"}, df).ok() && df.mime == "data");
 	::close(df.fd);
 	df = srv::DownloadFile();
-	CHECK(same(share.openDownload({"Docs"}, df), err::kNoFile) && df.fd == -1);
-	CHECK(same(share.openDownload({}, df), err::kNoFile));
+	CHECK(same(share.openDownload({"Docs"}, df), err::kNotFile) && df.fd == -1);
+	CHECK(same(share.openDownload({}, df), err::kNotFile));
 	CHECK(same(share.openDownload({"nothing.txt"}, df), err::kNoFile));
 	CHECK(same(share.openDownload({".hidden"}, df), err::kNoFile));
 	CHECK(same(share.openDownload({"out-link"}, df), err::kNoFile));
@@ -615,13 +620,13 @@ void writesOnDisk()
 	const std::string cafe = "Caf\xc3\xa9 \xe2\x98\x95";
 	CHECK(share.createFolder({}, cafe).ok() && isDir(at("root/" + cafe)));
 	CHECK(share.createFolder({cafe}, std::string(255, 'n')).ok());
-	CHECK(same(share.createFolder({}, std::string(256, 'n')), files::kBadPath));
-	CHECK(same(share.createFolder({}, cafe), err::kTaken));
-	CHECK(same(share.createFolder({}, ".x"), files::kBadPath));
-	CHECK(same(share.createFolder({}, "a/b"), files::kBadPath));
-	CHECK(same(share.createFolder({}, ".."), files::kBadPath));
-	CHECK(same(share.createFolder({"nowhere"}, "x"), err::kNoFolder));
-	CHECK(same(share.createFolder({".secret"}, "x"), err::kNoFolder));
+	CHECK(same(share.createFolder({}, std::string(256, 'n')), err::kBadName));
+	CHECK(same(share.createFolder({}, cafe), err::kExists));
+	CHECK(same(share.createFolder({}, ".x"), err::kBadName));
+	CHECK(same(share.createFolder({}, "a/b"), err::kBadName));
+	CHECK(same(share.createFolder({}, ".."), err::kBadName));
+	CHECK(same(share.createFolder({"nowhere"}, "x"), err::kNoItem));
+	CHECK(same(share.createFolder({".secret"}, "x"), err::kNoItem));
 	CHECK(!exists(at("root/.secret/x")));
 	std::vector<FileItem> items;
 	CHECK(share.list({cafe}, items).ok() && items.size() == 1 &&
@@ -631,9 +636,9 @@ void writesOnDisk()
 	CHECK(exists(at("root/Read Me")) && !exists(at("root/README")));
 	CHECK(share.rename({"Read Me"}, "Read Me").ok());
 	CHECK(share.rename({"Read Me"}, "read me").ok() && exists(at("root/read me")));
-	CHECK(same(share.rename({"read me"}, "hello.txt"), err::kTaken));
-	CHECK(same(share.rename({"read me"}, ".dot"), files::kBadPath));
-	CHECK(same(share.rename({"read me"}, "a/b"), files::kBadPath));
+	CHECK(same(share.rename({"read me"}, "hello.txt"), err::kExists));
+	CHECK(same(share.rename({"read me"}, ".dot"), err::kBadName));
+	CHECK(same(share.rename({"read me"}, "a/b"), err::kBadName));
 	CHECK(same(share.rename({"missing"}, "x"), err::kNoItem));
 	CHECK(same(share.rename({".hidden"}, "visible"), err::kNoItem));
 	CHECK(same(share.rename({}, "x"), err::kInvalid));
@@ -644,14 +649,14 @@ void writesOnDisk()
 	CHECK(same(share.move({"Docs"}, {}, {"Docs"}), err::kInvalid));
 	CHECK(share.createFolder({"Docs"}, "Inner").ok());
 	CHECK(same(share.move({"Docs", "Inner"}, {}, {"Docs"}), err::kInvalid));
-	CHECK(same(share.move({}, {}, {"hello.txt"}), err::kTaken));
+	CHECK(same(share.move({}, {}, {"hello.txt"}), err::kExists));
 	CHECK(same(share.move({"Docs"}, {}, {"missing"}), err::kNoItem));
 	CHECK(same(share.move({"nowhere"}, {}, {"hello.txt"}), err::kNoFolder));
 	CHECK(same(share.move({"Docs"}, {}, {"hello.txt", ".hidden"}), err::kNoItem));
 	CHECK(same(share.move({"Docs"}, {}, {}), files::kBadPath));
 	CHECK(exists(at("root/hello.txt")));
 	writeFile(at("root/Docs/blob.bin"), "other");
-	CHECK(same(share.move({"Docs"}, {}, {"read me", "blob.bin"}), err::kTaken));
+	CHECK(same(share.move({"Docs"}, {}, {"read me", "blob.bin"}), err::kExists));
 	CHECK(exists(at("root/read me")) && readFile(at("root/blob.bin")) == "blob");
 	CHECK(share.move({"Docs"}, {}, {"read me", "Empty"}).ok());
 	CHECK(exists(at("root/Docs/read me")) && isDir(at("root/Docs/Empty")));
@@ -668,7 +673,9 @@ void writesOnDisk()
 	srv::DownloadFile df;
 	CHECK(share.openDownload({"Empty", "hello.txt"}, df).ok() && readAll(df.fd) == kHello);
 	::close(df.fd);
-	CHECK(same(share.createAliases({"Docs"}, {}, {"Empty"}), err::kTaken));
+	CHECK(share.createAliases({"Docs"}, {}, {"Empty"}).ok()); // a second one gets another name
+	CHECK(realOf(at("root/Docs/Empty alias")) == realOf(at("root/Empty")));
+	CHECK(same(share.createAliases({"Docs"}, {}, {"Empty"}), err::kExists));
 	CHECK(same(share.createAliases({"Docs"}, {}, {"broken"}), err::kNoItem));
 	CHECK(same(share.createAliases({"Docs"}, {}, {"out-link"}), err::kNoItem));
 	CHECK(share.createAliases({"Docs"}, {}, {"in-link"}).ok());
@@ -710,7 +717,7 @@ void uploads()
 	CHECK(share.open(error));
 
 	srv::UploadFile up;
-	CHECK(share.beginUpload({}, "up.bin", 10, false, up).ok());
+	CHECK(share.beginUpload({}, "up.bin", 10, up).ok());
 	CHECK(up.held == 0 && up.fd >= 0 && up.target == realOf(at("root")) + "/up.bin");
 	CHECK(up.partial == realOf(at("root")) + "/.up.bin.kdxpart");
 	CHECK((::fcntl(up.fd, F_GETFD) & FD_CLOEXEC) != 0);
@@ -723,10 +730,9 @@ void uploads()
 	CHECK(same(share.openDownload({".up.bin.kdxpart"}, df), err::kNoFile));
 
 	srv::UploadFile again;
-	CHECK(share.beginUpload({}, "up.bin", 10, false, again).ok() && again.held == 4);
+	CHECK(share.beginUpload({}, "up.bin", 10, again).ok() && again.held == 4);
 	srv::UploadFile second;
-	CHECK(same(share.beginUpload({}, "up.bin", 10, false, second), err::kTaken));
-	CHECK(same(share.beginUpload({}, "up.bin", 10, true, second), err::kTaken));
+	CHECK(same(share.beginUpload({}, "up.bin", 10, second), err::kExists));
 	CHECK(::write(again.fd, "456789", 6) == 6);
 	::close(again.fd);
 	CHECK(share.finishUpload(again, 1000000000).ok());
@@ -735,36 +741,35 @@ void uploads()
 	CHECK(::stat(at("root/up.bin").c_str(), &st) == 0 && st.st_mtime == 1000000000);
 	CHECK(same(share.finishUpload(again, 0), err::kInvalid));
 
-	CHECK(same(share.beginUpload({}, "up.bin", 3, false, second), err::kTaken));
-	CHECK(share.beginUpload({}, "up.bin", 3, true, second).ok());
-	CHECK(::write(second.fd, "new", 3) == 3);
-	::close(second.fd);
-	CHECK(share.finishUpload(second, 0).ok() && readFile(at("root/up.bin")) == "new");
+	CHECK(same(share.beginUpload({}, "up.bin", 3, second), err::kExists));
 
 	srv::UploadFile refused;
-	CHECK(same(share.beginUpload({}, "Docs", 3, true, refused), err::kTaken));
-	CHECK(same(share.beginUpload({}, "in-link", 3, true, refused), err::kTaken));
-	CHECK(same(share.beginUpload({}, "dangling", 3, true, refused), err::kTaken));
-	CHECK(same(share.beginUpload({"nowhere"}, "x", 3, false, refused), err::kNoFolder));
-	CHECK(same(share.beginUpload({".secret"}, "x", 3, false, refused), err::kNoFolder));
-	CHECK(same(share.beginUpload({}, ".x", 3, false, refused), files::kBadPath));
-	CHECK(same(share.beginUpload({}, "a/b", 3, false, refused), files::kBadPath));
-	CHECK(same(share.beginUpload({}, "..", 3, false, refused), files::kBadPath));
+	CHECK(same(share.beginUpload({}, "Docs", 3, refused), err::kExists));
+	CHECK(same(share.beginUpload({}, "in-link", 3, refused), err::kExists));
+	CHECK(same(share.beginUpload({}, "dangling", 3, refused), err::kExists));
+	CHECK(same(share.beginUpload({"nowhere"}, "x", 3, refused), err::kNoItem));
+	CHECK(same(share.beginUpload({".secret"}, "x", 3, refused), err::kNoItem));
+	CHECK(same(share.beginUpload({}, ".x", 3, refused), err::kBadName));
+	CHECK(same(share.beginUpload({}, "..", 3, refused), err::kBadName));
+	CHECK(same(share.beginUpload({"up.bin"}, "x", 3, refused), err::kNotFolder));
 	CHECK(refused.fd == -1);
+	CHECK(share.beginUpload({}, "a/b", 0, refused).ok());
+	::close(refused.fd);
+	CHECK(share.finishUpload(refused, 0).ok() && exists(at("root/a-b")));
 
 	writeFile(at("root/Docs/.big.bin.kdxpart"), std::string(20, 'x'));
 	srv::UploadFile big;
-	CHECK(share.beginUpload({"Docs"}, "big.bin", 5, false, big).ok() && big.held == 0);
+	CHECK(share.beginUpload({"Docs"}, "big.bin", 5, big).ok() && big.held == 0);
 	CHECK(::fstat(big.fd, &st) == 0 && st.st_size == 0);
 	CHECK(::write(big.fd, "abc", 3) == 3);
 	::close(big.fd);
-	CHECK(same(share.move({}, {}, {"Docs"}), err::kTaken));
+	CHECK(same(share.move({}, {}, {"Docs"}), err::kExists));
 	CHECK(same(share.move({"Empty"}, {}, {"Docs"}), err::kDenied));
 	CHECK(same(share.moveToTrash({}, {"Docs"}), err::kDenied));
 	CHECK(same(share.rename({"Docs"}, "Papers"), err::kDenied));
 	CHECK(same(share.finishUpload(big, 0), err::kInvalid));
 	CHECK(readFile(at("root/Docs/.big.bin.kdxpart")) == "abc" && !exists(at("root/Docs/big.bin")));
-	CHECK(share.beginUpload({"Docs"}, "big.bin", 5, false, big).ok() && big.held == 3);
+	CHECK(share.beginUpload({"Docs"}, "big.bin", 5, big).ok() && big.held == 3);
 	CHECK(::write(big.fd, "de", 2) == 2);
 	::close(big.fd);
 	CHECK(share.finishUpload(big, 0).ok() && readFile(at("root/Docs/big.bin")) == "abcde");
@@ -772,7 +777,7 @@ void uploads()
 
 	const std::string longName(250, 'n');
 	srv::UploadFile lng;
-	CHECK(share.beginUpload({}, longName, 1, false, lng).ok());
+	CHECK(share.beginUpload({}, longName, 1, lng).ok());
 	CHECK(lng.partial == realOf(at("root")) + "/" + files::partialName(longName));
 	CHECK(files::partialName(longName).size() == 49);
 	CHECK(::write(lng.fd, "z", 1) == 1);
@@ -780,16 +785,16 @@ void uploads()
 	CHECK(share.finishUpload(lng, 0).ok() && readFile(at("root/" + longName)) == "z");
 
 	srv::UploadFile empty;
-	CHECK(share.beginUpload({}, "empty.txt", 0, false, empty).ok());
+	CHECK(share.beginUpload({}, "empty.txt", 0, empty).ok());
 	::close(empty.fd);
 	CHECK(share.finishUpload(empty, 0).ok() && readFile(at("root/empty.txt")).empty());
 
 	srv::UploadFile racing;
-	CHECK(share.beginUpload({}, "race.txt", 1, false, racing).ok());
+	CHECK(share.beginUpload({}, "race.txt", 1, racing).ok());
 	CHECK(::write(racing.fd, "r", 1) == 1);
 	::close(racing.fd);
 	writeFile(at("root/race.txt"), "first");
-	CHECK(same(share.finishUpload(racing, 0), err::kTaken));
+	CHECK(same(share.finishUpload(racing, 0), err::kExists));
 	CHECK(readFile(at("root/race.txt")) == "first");
 }
 
@@ -842,7 +847,7 @@ void handlers()
 	CHECK(x.kind == Sent::Reply && x.payload.empty());
 	CHECK(listOf(guest, {"Docs"}).items.size() == 1);
 	CHECK(refused(one(guest, op::kGetFileList, *buildGetFileList({"nowhere"})), err::kNoFolder));
-	CHECK(refused(one(guest, op::kGetFileList, *buildGetFileList({"hello.txt"})), err::kNoFolder));
+	CHECK(refused(one(guest, op::kGetFileList, *buildGetFileList({"hello.txt"})), err::kNotFolder));
 	CHECK(refused(one(guest, op::kGetFileList, *buildGetFileList({".secret"})), err::kNoFolder));
 	CHECK(refused(one(guest, op::kGetFileList, *buildGetFileList({".."})), files::kBadPath));
 	CHECK(refused(one(guest, op::kGetFileList, *buildGetFileList({"a/b"})), files::kBadPath));
@@ -866,9 +871,9 @@ void handlers()
 	admin.allow(priv::kUpload);
 	CHECK(one(admin, op::kCreateFolder, newFolder).kind == Sent::Done);
 	CHECK(isDir(at("root/New")) && !hub.lines.empty());
-	CHECK(refused(one(admin, op::kCreateFolder, newFolder), err::kTaken));
-	CHECK(refused(one(admin, op::kCreateFolder, *buildCreateFolder({"no"}, "x")), err::kNoFolder));
-	CHECK(refused(one(admin, op::kCreateFolder, *buildCreateFolder({}, ".x")), files::kBadPath));
+	CHECK(refused(one(admin, op::kCreateFolder, newFolder), err::kExists));
+	CHECK(refused(one(admin, op::kCreateFolder, *buildCreateFolder({"no"}, "x")), err::kNoItem));
+	CHECK(refused(one(admin, op::kCreateFolder, *buildCreateFolder({}, ".x")), err::kBadName));
 	CHECK(refused(one(admin, op::kCreateFolder, Bytes(0x17, 0)), files::kBadPath));
 
 	const Bytes alias = *buildMove({"New"}, {}, {"hello.txt", "Docs"});
@@ -880,7 +885,8 @@ void handlers()
 	x = one(admin, op::kGetFileInfo, *buildPath({"New", "Docs"}));
 	info = parseFileInfo(x.payload);
 	CHECK(info && info->typeTag == "alias/folder" && info->kindWord == 0x44);
-	CHECK(refused(one(admin, op::kCreateAlias, alias), err::kTaken));
+	CHECK(one(admin, op::kCreateAlias, alias).kind == Sent::Done);
+	CHECK(refused(one(admin, op::kCreateAlias, alias), err::kExists));
 	CHECK(refused(one(admin, op::kCreateAlias, Bytes()), files::kBadPath));
 
 	const Bytes moveIt = *buildMove({"Empty"}, {}, {"README"});
@@ -898,9 +904,9 @@ void handlers()
 	CHECK(one(admin, op::kSetFileInfo, renameIt).kind == Sent::Done);
 	CHECK(exists(at("root/Empty/Read Me")));
 	CHECK(refused(one(admin, op::kSetFileInfo, *buildRename({"blob.bin"}, "hello.txt")),
-	              err::kTaken));
+	              err::kExists));
 	CHECK(refused(one(admin, op::kSetFileInfo, *buildRename({"blob.bin"}, "..")),
-	              files::kBadPath));
+	              err::kBadName));
 	Bytes otherField = *buildRename({"blob.bin"}, "x");
 	otherField[0x2b] = 3;
 	CHECK(refused(one(admin, op::kSetFileInfo, otherField), files::kBadPath));
@@ -1059,9 +1065,9 @@ void spellings()
 	CHECK(x.kind == Sent::Refused || x.payload.empty());
 
 	srv::UploadFile first, second;
-	CHECK(share.beginUpload({}, "Same.bin", 10, false, first).ok());
-	const ErrorCode again = share.beginUpload({}, "sAME.bin", 10, false, second);
-	CHECK(folds ? same(again, err::kTaken) : again.ok());
+	CHECK(share.beginUpload({}, "Same.bin", 10, first).ok());
+	const ErrorCode again = share.beginUpload({}, "sAME.bin", 10, second);
+	CHECK(folds ? same(again, err::kExists) : again.ok());
 	::close(first.fd);
 	if (again.ok())
 		::close(second.fd);

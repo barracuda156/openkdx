@@ -40,12 +40,11 @@ public:
 	ErrorCode openDownload(const proto::Names &path, DownloadFile &out);
 
 	// Starts or resumes an upload of name into folder. size is what the
-	// client says the whole file has. With replace an item of that name may
-	// be overwritten when the upload completes; without it the request is
-	// refused. Only one upload at a time writes a given file. Whatever
-	// follows, the caller ends with finishUpload() or abandonUpload().
+	// client says the whole file has. Nothing is ever overwritten, and only
+	// one upload at a time writes a given file. Whatever follows, the caller
+	// ends with finishUpload() or abandonUpload().
 	ErrorCode beginUpload(const proto::Names &folder, const std::string &name, std::uint64_t size,
-	                      bool replace, UploadFile &out);
+	                      UploadFile &out);
 	// The partial file is complete: puts it in place. modified is a Unix
 	// time, or 0 to leave the file's own.
 	ErrorCode finishUpload(const UploadFile &file, std::int64_t modified);
@@ -90,7 +89,6 @@ private:
 		std::string partial;
 		std::string target;
 		std::uint64_t size = 0;
-		bool replace = false;
 		std::uint64_t device = 0;
 		std::uint64_t inode = 0;
 	};

@@ -39,7 +39,7 @@ std::vector<Accounts::Class> stockClasses()
 Accounts::Entry stockGuest()
 {
 	Accounts::Entry e;
-	e.account.login = "guest";
+	e.account.login = acct::kGuestLogin;
 	e.account.realName = "Guest";
 	e.account.key = kGuestKey;
 	e.account.classId = acct::kGuestClass;

@@ -376,6 +376,20 @@ void testLoginAndChat()
 	CHECK(!d.next<Disconnected>().reason.empty());
 }
 
+void testNoLogin()
+{
+	section("no login at all is the guest account");
+	Running run;
+	hs::OpenerSpec spec;
+	spec.bare = true;
+	Raw e(run.server->port(), spec, kGuestKey);
+	e.send(proto::op::kSetIdentity, proto::buildSetIdentity(proto::Identity()));
+	const auto info = proto::parseServerInfo(e.frame(proto::op::kServerInfo));
+	CHECK(info);
+	const auto entry = proto::parseUserRecord(e.frame(proto::op::kUserChanged), 0);
+	CHECK(entry && entry->first.name == "Guest");
+}
+
 void testFiles()
 {
 	section("folders and transfers");
@@ -505,6 +519,9 @@ struct Login {
 		CHECK(info);
 		userId = static_cast<std::uint32_t>(info->userId);
 		transferKey = info->transferKey;
+		// The original draws a box for a carriage return.
+		const Bytes greeting = link.frame(proto::op::kServerGreeting);
+		CHECK(std::string(greeting.begin() + 4, greeting.end()) == "Welcome.\nSecond line.");
 	}
 	Raw transfer(const Running &run) const
 	{
@@ -561,6 +578,61 @@ void testResume()
 	t->send(proto::op::kUploadData, Bytes());
 	t->frame(proto::op::kUploadDone);
 	CHECK(readFile(run.top + "/share/part") == whole);
+}
+
+// As the original client moves a folder.
+void testFolderTransfer()
+{
+	section("many items over one transfer connection");
+	Running run;
+	const Login a(run, "admin", "secret");
+	Raw t = a.transfer(run);
+	const auto created = [&](const std::string &name) {
+		t.send(proto::op::kCreateFolder, *proto::buildCreateFolder({}, name));
+		const Bytes answer = t.frame(proto::op::kError);
+		CHECK(loadBe32(&answer[4]) == proto::op::kCreateFolder);
+		return loadBe16(&answer[0]) == 0 && loadBe16(&answer[2]) == 0;
+	};
+	const auto put = [&](const std::string &name, const Bytes &data) {
+		CHECK(offer(t, name, data.size()) == 0u);
+		t.link().beginFrame(proto::op::kUploadData, data.size());
+		t.link().addBody(data.data(), data.size());
+		t.send(proto::op::kUploadData, Bytes());
+		t.frame(proto::op::kUploadDone);
+		CHECK(readFile(run.top + "/share/" + name) == data);
+	};
+	CHECK(created("one"));
+	CHECK(!created("one"));
+	put("first", pattern(5000, 1));
+	put("empty", Bytes());
+	CHECK(!offer(t, "..", 10));
+	put("second", pattern(70000, 2));
+	CHECK(created("two"));
+	t.send(proto::op::kGetFileList, *proto::buildGetFileList({}));
+	const auto list = proto::parseFileList(t.frame(proto::op::kFileList));
+	std::size_t seen = 0;
+	for (const proto::FileItem &item : list.items)
+		seen += item.name == "one" || item.name == "two" || item.name == "first" ||
+		        item.name == "second" || item.name == "empty";
+	CHECK(seen == 5);
+	t.send(proto::op::kMoveToTrash, Bytes());
+	const Bytes answer = t.frame(proto::op::kError);
+	CHECK(loadBe16(&answer[2]) == 4);
+}
+
+void testUnknownRequest()
+{
+	section("a request this server does not have");
+	Running run;
+	Login a(run, "admin", "secret");
+	a.link.send(1106, Bytes()); // the folder access list
+	for (;;) {
+		const Bytes answer = a.link.frame(proto::op::kError);
+		if (loadBe32(&answer[4]) != 1106)
+			continue; // the answer to the 100
+		CHECK(loadBe16(&answer[0]) == 1 && loadBe16(&answer[2]) == 4);
+		break;
+	}
 }
 
 void testPuttingOut()
@@ -627,10 +699,13 @@ int main()
 {
 	std::signal(SIGPIPE, SIG_IGN);
 	testLoginAndChat();
+	testNoLogin();
 	testFiles();
 	testNews();
 	testFolderRules();
 	testResume();
+	testFolderTransfer();
+	testUnknownRequest();
 	testPuttingOut();
 	testAccountsFile();
 	std::puts("ok");

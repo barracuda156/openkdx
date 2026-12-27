@@ -17,7 +17,8 @@ only by those asked in (211), and goes away when it is empty. At most 16 for a
 user and 256 rooms in all.
 
 Rooms are kept in memory only. A room made with 217, a changed name and a
-topic are gone after a restart. The original keeps them.
+topic are gone after a restart. Whether the original keeps them was not
+looked at.
 
 ## Decisions
 
@@ -37,5 +38,7 @@ topic are gone after a restart. The original keeps them.
 
 ## Not verified
 
-Against the original client: rooms made and changed with 217 to 220, the
-invitation window, broadcasts, and the icon and text of a 151.
+With the original client these work: the list of rooms, the public chat, a
+private message to it, the user info window and disconnecting a user. Not
+tried with it: rooms made and changed with 217 to 220, invitations,
+broadcasts, and a private message from it.

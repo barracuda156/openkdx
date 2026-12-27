@@ -42,5 +42,6 @@ Without files there is one group, `General News`, id 1, open to all.
 
 ## Not verified
 
-Making, changing and deleting groups from the original client; the eight extra
+The original client lists the groups, reads messages and posts them. Not
+tried with it: making, changing and deleting groups. Not known: the eight extra
 bytes; whether the original counts the archive size as this does.

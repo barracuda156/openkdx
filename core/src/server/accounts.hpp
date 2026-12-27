@@ -168,6 +168,7 @@ constexpr std::size_t kTextMax = 255;
 constexpr std::uint8_t kAdministratorClass = 0;
 constexpr std::uint8_t kUserClass = 1;
 constexpr std::uint8_t kGuestClass = 2;
+constexpr const char *kGuestLogin = "guest";
 
 // The original server's stock classes. The nine custom classes carry Guest's.
 constexpr PrivBits kStockAdministrator = {0x28, 0x31, 0xe8, 0x5b, 0xf4, 0xd0, 0x3c, 0x0d,

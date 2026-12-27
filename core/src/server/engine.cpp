@@ -57,9 +57,10 @@ constexpr auto kLingerTime = std::chrono::seconds(5);
 constexpr auto kTick = std::chrono::seconds(1);
 constexpr std::size_t kMaxBans = 1000;
 
-// Requests a login may send in a burst, and how fast the allowance refills.
-constexpr int kBudgetMax = 80;
-constexpr int kBudgetPerSecond = 20;
+// Requests a connection may send in a burst, and in a second after that. The
+// transfer of a folder takes one or two for each small file.
+constexpr int kLoginBurst = 80, kLoginRate = 20;
+constexpr int kTransferBurst = 1000, kTransferRate = 250;
 
 #ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
@@ -126,12 +127,10 @@ Bytes buildServerInfo(const MasterKey &transferKey, std::uint32_t userId, const 
 	return w.take();
 }
 
-// The original programs end a line with a carriage return.
 Bytes buildGreeting(const std::string &text)
 {
 	Writer w(4);
-	for (const char c : text)
-		w.u8(static_cast<std::uint8_t>(c == '\n' ? '\r' : c));
+	w.str(text);
 	return w.take();
 }
 
@@ -153,6 +152,29 @@ std::string hostSystem()
 
 class Engine;
 class Conn;
+
+// How many requests a connection may still send for now.
+class Budget {
+public:
+	Budget(int most, int perSecond) : most_(most), perSecond_(perSecond), left_(most) {}
+	bool left() const { return left_ > 0; }
+	void take() { left_--; }
+	void refill(Clock::time_point now)
+	{
+		const auto seconds =
+		    std::chrono::duration_cast<std::chrono::seconds>(now - refilled_).count();
+		if (seconds <= 0)
+			return;
+		left_ = static_cast<int>(std::min<long long>(most_, left_ + seconds * perSecond_));
+		refilled_ = now;
+	}
+
+private:
+	int most_;
+	int perSecond_;
+	int left_;
+	Clock::time_point refilled_ = Clock::now();
+};
 
 // What a connection is once its caller has been let in.
 class Role {
@@ -238,7 +260,7 @@ public:
 	bool frameHeader(const FrameHeader &header) override;
 	bool frameBody(const std::uint8_t *data, std::size_t size, bool last) override;
 	std::size_t readSize() const override { return kLoginRead; }
-	bool wantsRead() const override { return budget_ > 0; }
+	bool wantsRead() const override { return budget_.left(); }
 	void tick(Clock::time_point now) override;
 	void gone() override;
 
@@ -279,11 +301,12 @@ private:
 	FrameHeader header_;
 	Bytes payload_;
 	bool answered_ = false;
-	int budget_ = kBudgetMax;
-	Clock::time_point refilled_ = Clock::now();
+	Budget budget_{kLoginBurst, kLoginRate};
 };
 
-// One download or upload, on a connection of its own.
+// Downloads and uploads, one after another, on a connection of their own. The
+// original client moves a whole folder over one such connection, and sends
+// the listings and new folders this takes over it too.
 class TransferRole final : public Role {
 public:
 	TransferRole(Engine &engine, Conn &conn, std::uint32_t owner)
@@ -297,16 +320,20 @@ public:
 	bool frameHeader(const FrameHeader &header) override;
 	bool frameBody(const std::uint8_t *data, std::size_t size, bool last) override;
 	std::size_t readSize() const override { return kTransferRead; }
+	bool wantsRead() const override { return step_ != Step::Request || budget_.left(); }
 	void pump() override;
 	void tick(Clock::time_point now) override;
 	void gone() override { release(); }
 
 private:
-	enum class Step { Request, Sending, Receiving, Finished };
+	enum class Step { Request, Sending, Receiving, Broken };
 
 	// Lets go of the file being read or written.
 	void release();
+	// The connection goes on after a refusal, and ends after a failure.
 	void refuse(ErrorCode code, const std::string &why);
+	void fail(ErrorCode code, const std::string &why);
+	void startOther(const Request &r);
 	void startDownload(const Request &r);
 	void startUpload(const Request &r);
 	void endUpload();
@@ -330,6 +357,7 @@ private:
 	std::uint64_t received_ = 0;
 	std::uint32_t uploadRef_ = 0;
 	std::int64_t modified_ = 0;
+	Budget budget_{kTransferBurst, kTransferRate};
 };
 
 class Engine final : public Server, public Hub {
@@ -370,6 +398,7 @@ public:
 	std::int64_t now() const override { return static_cast<std::int64_t>(std::time(nullptr)); }
 
 	// For the connections.
+	const Account *accountOf(const hs::Opener &opener) const;
 	std::optional<MasterKey> keyFor(const hs::Opener &opener);
 	void admit(Conn &conn);
 	SessionRole *find(std::uint32_t id);
@@ -641,12 +670,7 @@ bool SessionRole::frameBody(const std::uint8_t *data, std::size_t size, bool las
 
 void SessionRole::tick(Clock::time_point now)
 {
-	const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(now - refilled_).count();
-	if (seconds > 0) {
-		budget_ = static_cast<int>(
-		    std::min<long long>(kBudgetMax, budget_ + seconds * kBudgetPerSecond));
-		refilled_ = now;
-	}
+	budget_.refill(now);
 	const unsigned idle = engine_.config().idleTimeout;
 	if (idle != 0 && now - conn_.lastActivity() > std::chrono::seconds(idle))
 		conn_.close("idle for too long");
@@ -660,7 +684,7 @@ void SessionRole::gone()
 void SessionRole::dispatch()
 {
 	lastActive_ = engine_.now();
-	budget_--;
+	budget_.take();
 	Request r;
 	r.ref = header_.ref;
 	r.type = header_.type;
@@ -700,7 +724,7 @@ void SessionRole::dispatch()
 	default:
 		if (!handleChat(*this, r) && !handleFiles(*this, r) && !handleAccounts(*this, r) &&
 		    !handleNews(*this, r))
-			refuse(r, err::kDenied);
+			refuse(r, err::kUnimplemented);
 		break;
 	}
 	if (!answered_)
@@ -736,11 +760,78 @@ void SessionRole::onIdentity(const Request &r)
 
 // TransferRole
 
+// The user behind a transfer, answered on the transfer's connection.
+class TransferCaller final : public Session {
+public:
+	TransferCaller(Session &user, Conn &conn) : user_(user), conn_(conn) {}
+
+	bool answered() const { return answered_; }
+
+	std::uint32_t id() const override { return user_.id(); }
+	const std::string &login() const override { return user_.login(); }
+	const AccountInfo &account() const override { return user_.account(); }
+	const proto::UserRecord &user() const override { return user_.user(); }
+	const std::string &address() const override { return conn_.address(); }
+	std::uint16_t port() const override { return conn_.port(); }
+	std::int64_t connectedAt() const override { return user_.connectedAt(); }
+	std::int64_t lastActive() const override { return user_.lastActive(); }
+	const PrivBits &privileges() const override { return user_.privileges(); }
+	void reply(const Request &to, std::uint32_t type, const Bytes &payload) override
+	{
+		answered_ = true;
+		conn_.link().reply(to.ref, type, payload);
+		conn_.queued();
+	}
+	void done(const Request &to) override { refuse(to, err::kOk); }
+	void refuse(const Request &to, ErrorCode code) override
+	{
+		reply(to, op::kError, buildError(code, to.type));
+	}
+	void unanswered(const Request &) override { answered_ = true; }
+	void push(std::uint32_t type, const Bytes &payload) override
+	{
+		conn_.link().push(type, payload);
+		conn_.queued();
+	}
+	void close(const std::string &why) override { conn_.close(why); }
+	Hub &hub() override { return user_.hub(); }
+
+private:
+	Session &user_;
+	Conn &conn_;
+	bool answered_ = false;
+};
+
+void TransferRole::startOther(const Request &r)
+{
+	Session *const user = engine_.session(owner_);
+	const bool known = r.type == op::kGetFileList || r.type == op::kGetFileInfo ||
+	                   r.type == op::kCreateFolder;
+	if (!user || !known) {
+		refuse(user ? err::kUnimplemented : err::kDenied,
+		       "request " + std::to_string(r.type) + " on a transfer connection");
+		return;
+	}
+	TransferCaller caller(*user, conn_);
+	if (!handleFiles(caller, r) || !caller.answered())
+		caller.done(r);
+}
+
 void TransferRole::refuse(ErrorCode code, const std::string &why)
 {
 	release();
 	conn_.link().reply(header_.ref, op::kError, buildError(code, header_.type));
-	step_ = Step::Finished;
+	conn_.queued();
+	if (!why.empty())
+		engine_.log(conn_.address() + ": " + why);
+}
+
+void TransferRole::fail(ErrorCode code, const std::string &why)
+{
+	header_.ref = uploadRef_;
+	header_.type = op::kUpload;
+	refuse(code, std::string());
+	step_ = Step::Broken;
 	conn_.close(why);
 }
 
@@ -778,6 +869,10 @@ bool TransferRole::frameBody(const std::uint8_t *data, std::size_t size, bool la
 		small_.insert(small_.end(), data, data + size);
 		if (!last)
 			return true;
+		// With no bytes to send, the end of an upload comes twice.
+		if (header_.type == op::kUploadData && header_.length == 0)
+			return true;
+		budget_.take();
 		Request r;
 		r.ref = header_.ref;
 		r.type = header_.type;
@@ -787,14 +882,14 @@ bool TransferRole::frameBody(const std::uint8_t *data, std::size_t size, bool la
 		else if (r.type == op::kUpload)
 			startUpload(r);
 		else
-			refuse(err::kDenied, "request " + std::to_string(r.type) + " on a transfer connection");
+			startOther(r);
 		return conn_.live();
 	}
 	if (step_ != Step::Receiving)
 		return false;
 	if (header_.length == 0) {
 		endUpload();
-		return false;
+		return conn_.live();
 	}
 	if (!writeFile(data, size))
 		return false;
@@ -870,8 +965,7 @@ void TransferRole::pump()
 	file_ = -1;
 	// The original server ends a download with an empty frame of its own.
 	conn_.link().push(op::kDownloadData, Bytes());
-	step_ = Step::Finished;
-	conn_.close(std::string());
+	step_ = Step::Request;
 }
 
 void TransferRole::startUpload(const Request &r)
@@ -894,10 +988,8 @@ void TransferRole::startUpload(const Request &r)
 	ErrorCode code = engine_.share().rightsIn(request->folder, user->account().classId, rights);
 	if (code.ok() && !(rights & right::kCreateFiles))
 		code = err::kDenied;
-	const bool replace = user->may(priv::kDelete) && (rights & right::kModifyContents);
 	if (code.ok())
-		code = engine_.share().beginUpload(request->folder, request->name, request->size, replace,
-		                                   upload_);
+		code = engine_.share().beginUpload(request->folder, request->name, request->size, upload_);
 	if (!code.ok()) {
 		refuse(code, std::string());
 		return;
@@ -930,10 +1022,7 @@ bool TransferRole::writeFile(const std::uint8_t *data, std::size_t size)
 		}
 		if (n == -1 && errno == EINTR)
 			continue;
-		const std::string why = what_ + ": " + std::strerror(errno);
-		header_.ref = uploadRef_;
-		header_.type = op::kUpload;
-		refuse(err::kDenied, why);
+		fail(err::kDenied, what_ + ": " + std::strerror(errno));
 		return false;
 	}
 	return true;
@@ -941,11 +1030,9 @@ bool TransferRole::writeFile(const std::uint8_t *data, std::size_t size)
 
 void TransferRole::endUpload()
 {
-	header_.ref = uploadRef_;
-	header_.type = op::kUpload;
 	if (received_ != expected_) {
-		refuse(err::kInvalid, what_ + ": ended " + std::to_string(expected_ - received_) +
-		                          " bytes short");
+		fail(err::kInvalid,
+		     what_ + ": ended " + std::to_string(expected_ - received_) + " bytes short");
 		return;
 	}
 	::close(upload_.fd);
@@ -953,19 +1040,23 @@ void TransferRole::endUpload()
 	uploading_ = false;
 	const ErrorCode code = engine_.share().finishUpload(upload_, modified_);
 	if (!code.ok()) {
-		refuse(code, what_ + ": could not be put in place");
+		fail(code, what_ + ": could not be put in place");
 		return;
 	}
 	engine_.log(what_ + ": done");
 	conn_.link().reply(uploadRef_, op::kUploadDone, Bytes());
-	step_ = Step::Finished;
-	conn_.close(std::string());
+	step_ = Step::Request;
 }
 
 void TransferRole::tick(Clock::time_point now)
 {
-	if (now - conn_.lastActivity() > kStallTime)
-		conn_.drop(what_.empty() ? "a transfer that never began" : what_ + ": stalled");
+	budget_.refill(now);
+	if (now - conn_.lastActivity() <= kStallTime)
+		return;
+	if (step_ == Step::Request)
+		conn_.close(what_.empty() ? "a transfer that never began" : std::string());
+	else
+		conn_.drop(what_ + ": stalled");
 }
 
 void TransferRole::release()
@@ -1147,6 +1238,12 @@ void Engine::acceptCallers()
 	}
 }
 
+// The original client names no account when it is given none.
+const Account *Engine::accountOf(const hs::Opener &opener) const
+{
+	return accounts_->find(opener.login.empty() ? acct::kGuestLogin : opener.login);
+}
+
 std::optional<MasterKey> Engine::keyFor(const hs::Opener &opener)
 {
 	if (opener.userId != 0) {
@@ -1155,10 +1252,8 @@ std::optional<MasterKey> Engine::keyFor(const hs::Opener &opener)
 			return std::nullopt;
 		return owner->transferKey();
 	}
-	if (opener.login.size() < hs::kLoginMin || opener.login.size() > hs::kLoginMax)
-		return std::nullopt;
 	refreshAccounts();
-	const Account *const account = accounts_->find(opener.login);
+	const Account *const account = accountOf(opener);
 	if (!account || !has(accounts_->effective(*account), priv::kLogin))
 		return std::nullopt;
 	return account->key;
@@ -1186,7 +1281,7 @@ void Engine::admit(Conn &conn)
 		conn.setRole(std::make_unique<TransferRole>(*this, conn, opener.userId));
 		return;
 	}
-	const Account *const account = accounts_->find(opener.login);
+	const Account *const account = accountOf(opener);
 	if (!account) {
 		conn.drop("its account went away during the login");
 		return;

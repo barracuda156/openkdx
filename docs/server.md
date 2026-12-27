@@ -46,7 +46,7 @@ transfer and for each caller it turns away. It runs in the foreground; a
 launchd job or `nohup` keeps it. It stops on SIGINT or SIGTERM.
 
 A fresh server has one account, `guest`, with no password, and the three
-classes of the original server: Administrator, User and Guest. Accounts are
+stock classes of the original server, with its nine custom ones. Accounts are
 made from the command line, with the server stopped or running (a running
 server takes the change over within a second), or from a client by an account
 that may:
@@ -118,8 +118,11 @@ checks the proof under the account's key (or, for a transfer, the key it
 gave that user at login) and proves itself in turn. A caller it does not
 know is refused only after its proof has been read, as a wrong password is.
 A login then gets the user list, the server's description with its transfer
-key, and the welcome text; everybody else is told. A transfer connection
-carries one request, 412 or 415, and its file.
+key, and the welcome text; everybody else is told. A caller who gives no
+account gets `guest`. A transfer connection carries any number of downloads
+(412) and uploads (415) one after another, and the listings and new folders
+that the transfer of a whole folder takes. A request this server does not
+have is answered with 1/4, *Operation is unimplemented*.
 
 ## Limits and protections
 
@@ -129,13 +132,13 @@ carries one request, 412 or 415, and its file.
   open files to what that takes.
 - An operator can disconnect a user from a client and ban the address for a
   time. Bans are kept until the server stops.
-- A caller has 30 seconds to log in. A transfer that moves nothing for two
-  minutes is dropped. `idle_timeout` drops silent logins; it is off by
+- A caller has 30 seconds to log in. A transfer connection on which nothing
+  moves for two minutes is dropped. `idle_timeout` drops silent logins; it is off by
   default, because clients ping.
-- A request on a login connection is at most 64 KB. A login may send 80
-  requests at once and 20 a second after that; beyond it the server stops
-  reading from it until the allowance is back, which slows the sender down
-  without an error.
+- A request is at most 64 KB. A login may send 80 requests at once and 20 a
+  second after that, a transfer connection 1000 and 250; beyond it the server
+  stops reading from the connection until the allowance is back, which slows
+  the sender down without an error.
 - A login that does not take what it is sent is dropped once 4 MB wait for
   it.
 - Names from clients never become paths before they are checked: no
@@ -161,3 +164,7 @@ carries one request, 412 or 415, and its file.
   and with a caller that can break the order of things.
 - `core/tools/server-test.sh KDX_CLI OPENKDXD WORKDIR`: the two programs
   against each other, every transferred file compared.
+
+The original Linux client 1.620 has been used against the server by hand: what
+works with it and what was not tried is at the end of each
+`docs/server/notes-*.md`.

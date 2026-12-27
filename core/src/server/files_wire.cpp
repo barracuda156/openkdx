@@ -165,6 +165,11 @@ std::optional<CreateFolderRequest> parseCreateFolder(View payload)
 	r.name = wireText(p + kCreateFolderHead, nameLen);
 	if (!wholeBlock(View(p + kCreateFolderHead + nameLen, blockLen), r.parent))
 		return std::nullopt;
+	// Within the upload of a folder the path is that of the new folder itself.
+	if (nameLen == 0 && !r.parent.empty()) {
+		r.name = r.parent.back();
+		r.parent.pop_back();
+	}
 	return r;
 }
 

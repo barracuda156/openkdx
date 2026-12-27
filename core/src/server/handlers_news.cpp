@@ -42,7 +42,7 @@ bool mayPost(const Session &session, const Group &g)
 
 bool isGuest(const Session &session)
 {
-	return acct::sameLogin(session.login(), "guest") ||
+	return acct::sameLogin(session.login(), acct::kGuestLogin) ||
 	       session.account().classId == acct::kGuestClass;
 }
 

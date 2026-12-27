@@ -16,7 +16,12 @@ messages, file listing, downloads, uploads, folder changes, news and the
 server lists of trackers, tested against the original server 1.620, the
 original tracker 1.110 and kadex's server, on Linux and on Mac OS X 10.6
 PowerPC. See [docs/core.md](docs/core.md). A prototype GUI on
-the Agar toolkit uses it. There is no server yet.
+the Agar toolkit uses it.
+
+There is a server, `openkdxd`, with accounts and classes, files with
+transfers, drop boxes, news, chats and private messages. It works with this
+client and with the original one. See [docs/server.md](docs/server.md) for how
+to run it and for what it does not have.
 
 The protocol itself is documented best by the kadex project
 (https://github.com/darktka/kadex), whose specification and test vectors the
@@ -55,6 +60,7 @@ Full notes: [docs/protocol.md](docs/protocol.md).
 | `research/` | Scripts to run the original i386 binaries on a modern host |
 | `kdxproto/` | The reimplementation (Python reference library) |
 | `core/` | C++ client core without any GUI, its tests and `kdx-cli`; see `docs/core.md` |
+| `core/src/server/` | `openkdxd`, the server; see `docs/server.md` |
 | `gui/agar/` | `openkdx`, the client: a GUI on the Agar toolkit; see `docs/agar-gui/handover.md` |
 
 ### tools/

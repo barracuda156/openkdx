@@ -50,6 +50,10 @@ constexpr ErrorCode kDenied{1, 20};       // "Access Denied"
 constexpr ErrorCode kNoItem{3, 102};      // "No such file or folder"
 constexpr ErrorCode kNoFile{3, 103};
 constexpr ErrorCode kNoFolder{3, 104};
+constexpr ErrorCode kNotFile{3, 106};     // "Expected file, but got something else"
+constexpr ErrorCode kNotFolder{3, 107};   // "Expected folder, but got something else"
+constexpr ErrorCode kExists{3, 115};      // a file or folder has this name already
+constexpr ErrorCode kBadName{3, 118};     // "Invalid file/folder name"
 } // namespace err
 
 // The account behind a session.
