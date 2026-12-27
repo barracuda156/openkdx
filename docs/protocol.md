@@ -1,138 +1,212 @@
-# KDX protocol reverse-engineering notes
+# The KDX protocol
 
-> These are the project's early notes (November 2026). Parts are superseded:
-> message bodies are fixed big-endian layouts, not `(id, length, bytes)`
-> tuples, and the three "unexplained" words of the guest key are constants.
-> The kadex specification is the reference now; `docs/core.md` lists what
-> the C++ core added to it.
+What a program needs to open a KDX connection and exchange messages over it.
+Everything here is what `core/` does, and it has been checked against KDX
+Server 1.620, the Linux client (beta 5) and KDX TrackerServ 1.110, unless a
+line says otherwise.
 
-Working notes. Targets: KDX Server 1.620 (Linux, i386) and KDX Client beta5 (Linux, i386)
-from preterhuman.net. Both are stripped ELF binaries built with GCC 3.x (libstdc++.so.5).
+The layouts of the individual messages are in the code: `messages`, `files`,
+`news` and `tracker` in `core/src` for the client's side, the `*_wire` files
+in `core/src/server` for the server's. The specification of kadex
+(https://github.com/darktka/kadex, `protocol.md`) describes many more of them
+in prose. [core.md](core.md) lists where the original programs do something
+else than kadex.
 
-## Running the originals on a modern x86_64 host (no root)
-- `sysroot/root`: i386 Ubuntu noble libs + Debian lenny libstdc++5, extracted with dpkg-deb.
-- `run32.sh <binary>` runs an i386 binary via the sysroot's ld-linux.so.2.
-- `sysroot/xroot`: Xvfb (patched so xkbcomp is looked up in /tmp/xkb), start with
-  `LD_LIBRARY_PATH=sysroot/xroot/usr/lib/x86_64-linux-gnu sysroot/xroot/usr/bin/Xvfb-patched :99 -screen 0 1280x900x24`
-- `xctl.py`: screenshot / click / type / focus helper (python-xlib + Pillow). The Haxial
-  toolkit needs explicit X input focus (no window manager), `xctl.py focus` handles that.
-- `stracenet.py`: turns `strace -xx -e trace=%network,read,write` logs into hex dumps.
+Integers are big-endian unless noted. `be32(x)` reads four bytes that way.
 
-## Facts established so far
-- Default server TCP port 10700 (alt port and separate file-transfer port configurable).
-  Client binds TCP 10600 for DCC (client-to-client).
-- Server also opens a UDP socket (tracker registration / NetFone voice?).
-- Server socket options: SO_SNDBUF/SO_RCVBUF 128k, TCP_NODELAY, SO_KEEPALIVE.
-- Crypto primitives present in both binaries: SHA-1 (unrolled, 20 K-constants) and
-  Twofish (q0/q1 permutation tables). No DES/AES/Blowfish/MD5/RSA/DH constants found yet.
-- Command IDs: see `commands.md` (164 named commands, grouped by hundreds:
-  1xx session, 2xx chat, 3xx PM, 4xx files, 5xx accounts, 6xx news, 7xx tracker,
-  8xx process monitor, 9xx view display, 10xx voice, 11xx folder access).
-  Command 117 is named "SKPK" (session key / public key?).
-- Settings file KDXServer.stg starts with magic "%KDXSSTG"; Accounts.dat is encrypted.
-- Error strings include "The protocol version of the remote host is too OLD / more recent",
-  so there is a protocol version negotiation in the handshake.
+## Connections
 
-## Captured handshake (guest login, name "tester")
-    C->S  36 bytes   (random-looking)
-    S->C  36 bytes   (random-looking, ends 00 a0 00 f3)
-    C->S  44 bytes
-    S->C  44 bytes
-    C->S 576 bytes   bytes 0x20..0x22f identical in both directions, 128-byte period
-    S->C 576 bytes   from 0x40 on; first 0x20 and last 0x10 bytes differ per direction
-    S->C 112 bytes   first "real" message?
-Hypothesis: ECB-mode block cipher (Twofish, 16-byte blocks) with the same key in both
-directions, or an echo. To be confirmed by breaking at the cipher routine.
+| Port | Use |
+|---|---|
+| TCP 10700 | a server: logins and file transfers |
+| TCP 10800 | a tracker |
+| UDP 10800 | a server registering with a tracker (from kadex; not implemented here) |
+| TCP 10600 | client-to-client links of the original client (not implemented here) |
 
-## Confirmed by live tracing (gdb hooks on the running server)
-Instrumented the server's cipher and hash routines and the socket calls, then drove
-the real client against it headlessly. Established:
+A login keeps one connection open. Each transfer opens another to the same
+port. A connection to a tracker is made like a login, without a login name.
 
-- **Record cipher is Twofish** with a 256-bit key, one key schedule per connection
-  (`twofish_setkey(ctx, key32)` at server 0x8062840 / client 0x80a9624).
-  Block encrypt = server 0x806565c, decrypt = server 0x8066024.
-- **Hash is SHA-1** (one-shot `sha1(out20, data, len)` at server 0x807bbfc).
-- **Framing**: each outbound record is built by one routine (server 0x80863b4):
-  a 16-byte header block { be32 magic-ish/len, be32 type, ... } is encrypted first,
-  then the body is encrypted block-by-block (ECB, 16-byte blocks). Short tails are
-  padded; the last partial block mixes in an LCG (`x = x*0x41c64e6d + 0x3039`).
-- **Handshake** (guest, no login): C->S 36, S->C 36, C->S 44, S->C 44, then the
-  bulk 576-byte exchange and a first 112-byte server->client record. The 44-byte
-  messages are SHA-1 key-confirmation values. Command 117 "SKPK" is the key/public-key
-  exchange step.
-- The LCG constant 0x41c64e6d/0x3039 (ANSI C rand) is used for padding, and a fixed
-  obfuscation constant 0x201f7790 appears in the 44-byte builder.
+Every connection starts with a handshake of four messages and then carries
+frames in both directions.
 
-## Tooling added
-- `trace.py`  gdb Python tracer; env `KDX_ADDRS=setkey=..,encrypt=..,decrypt=..,sha1=..,send=..,recv=..`
-  and `KDX_TRACE_LOG`. Logs every cipher/hash/socket call with plaintext.
-- `gdb32.sh`  runs the user-extracted gdb (no root).
-- `funcs.py`  function-boundary + call-graph over an objdump file.
-- `run32dbg.sh` + `*-dbg.lexe`  PT_INTERP patched to /tmp/l/ld.so so gdb debugs them directly.
+## Keys
 
-## Next steps for a clean-room reimplementation
-1. Nail the exact key-exchange math (trace the 36/44-byte builders and the "SKPK" path;
-   confirm whether it is DH, RSA, or a hash-based scheme).
-2. Define the record header struct (type = the command IDs in commands.md).
-3. Decode a few whole records (file list, chat) to fix field encodings (the body uses
-   be32 lengths + UTF-8/UTF-16 strings; settings file uses "%KDXSSTG" with be32 offsets).
-4. Build a Python reference that completes the handshake against the real server, then
-   grow client + server from the command table.
+A connection is enciphered with Twofish under a 256-bit key that is never
+sent. For an account it comes from the password:
 
-## CONFIRMED: record cipher is standard Twofish-256
-Used the server's own `twofish_setkey`/`encrypt` as an oracle on the official Twofish
-ECB known-answer vector (256-bit all-zero key, all-zero plaintext):
-    binary  = 57ff739d4dc92c1bd7fc01700cc8216f
-    expected= 57ff739d4dc92c1bd7fc01700cc8216f   (official KAT)  -> EXACT MATCH
-So any vetted Twofish library interoperates; no custom S-boxes. Key is 256-bit.
-Blocks are loaded little-endian (standard). Hash is standard SHA-1.
+| Bytes of the key | Contents |
+|---|---|
+| 0 to 19 | SHA-1 of the password |
+| 20 to 27 | the first 8 bytes of that SHA-1 again |
+| 28 to 31 | a 32-bit hash of the password: `h = 1`, then for each byte `h = h * 0x01000193 ^ byte` |
 
-## Handshake cracked: key confirmation + message obfuscation (2026-11-11)
+An empty password, which is the guest's and every tracker's, has a fixed key
+instead. Its 32-bit words 0, 2, 4, 6 and 7 are the SHA-1 of nothing and words
+1, 3 and 5 are constants; see `kGuestKey` in `core/src/cipher.cpp`.
 
-Static analysis of the server's key routines (0x808584c verify, 0x808751c build,
-0x8085a04 parse) plus the existing live trace now explain the handshake crypto.
-Every claim below is checked against captured ground truth in `tests/test_vectors.py`
-and reproduced by the `kdxproto` reference modules.
+A transfer connection uses the key that the server gave the client in Server
+Info (105).
 
-### Session key (guest / empty password)
-The 256-bit Twofish key is **not transmitted**.  For a guest it is `SHA1("")`
-expanded to 32 bytes: the five SHA-1 words land at key word positions 0, 2, 4, 6, 7,
-with three other 32-bit words interleaved at positions 1, 3, 5.  The three extra
-words (`caaebe6e ba8e29ba 18a2b5c4` in the capture) are **not** a slice of any
-obvious hash and appear only as the key itself; they are the one open piece of
-the key derivation (almost certainly the exchanged handshake nonces).  Each peer
-sets one Twofish schedule per connection via `twofish_setkey(ctx, key32)`.
+Both primitives are standard. The original server's own Twofish routine gives
+the published result for the all-zero 256-bit key and block, so any correct
+library works.
 
-### Key confirmation (the 44-byte messages)
-Each side proves it holds the key without sending it:
+## Handshake
 
-1. Build a 44-byte buffer interleaving the 8 key words with 3 nonce words:
-   `k0 n0 k1 k2 n1 k3 k4 n2 k5 k6 k7`.  One direction uses the nonce triple at
-   session+0x68, the other the triple at session+0x74.
-2. `SHA1` that 44-byte buffer (20-byte digest).
-3. Twofish-encrypt the first 16 bytes of the digest; that becomes word 0 of the
-   outgoing message.
-4. Run the rest of the message through the obfuscation PRNG below, then send.
+| | From | Bytes | Contents |
+|---|---|---|---|
+| 1 | caller | 36 and a login field | opener |
+| 2 | server | 36 | challenge |
+| 3 | caller | 44 | proof |
+| 4 | server | 44 | proof, or a refusal |
 
-Verified: the reconstructed interleave buffers hash to the exact digests seen in
-the trace for both directions (`00f15a09…` incoming, `26ab20d9…` outgoing), and
-Twofish of the first block matches word 0 on the wire.
+**Opener and challenge** share a head:
 
-### Message obfuscation PRNG
-The 36- and 44-byte handshake messages are scrambled by a word PRNG; word 0 is
-left alone and each later word is XORed with a stream word:
+| Offset | Contents |
+|---|---|
+| 0 | sequence word, see Scrambling |
+| 4 | `%TXP` |
+| 8 | `%KDX` |
+| 12 | version: `0x01100000` plus the length of the login name from the caller, `0x01200000` from the server |
+| 16 | zero |
+| 20 | position in the story text that the other side is to quote |
+| 24 | three 32-bit words, little-endian, new for each connection |
+| 36 | opener only: the login field |
 
-    seed = field78 ^ 0x201F7790
-    x = seed;  for each later word:  x = (2*x + 0x4878) & 0xFFFFFFFF;  word ^= bswap32(x)
+The login field is
 
-Recovered the keystream from the live 44-byte message and confirmed it follows
-`x <- 2*x + 0x4878` in the byte-swapped domain exactly (two independent steps).
-Because it is a pure XOR, the same routine obfuscates on send and de-obfuscates
-on receive.  Constants: mix `0x201F7790`, step add `0x4878`.
+- for a login, the name, 3 to 31 bytes, padded with zeros to a multiple of 4;
+- for a transfer, 8 bytes with a zero byte and then the caller's user id on
+  the server (`be32` at offset 37); the version is then `0x01100005`;
+- for a tracker, absent.
 
-### First server record (type/body encoding)
-The first 112-byte record (standard record frame: encrypted header block, then
-ECB body, LCG tail padding) decodes to `(id=2, len=10, "New Server")` plus the
-version `0x654` (1620) and a copy of the key.  So record bodies are
-`(id, length, bytes)` tuples.  The **header block** is additionally scrambled and
-does not yet read as plain type+length — that is the next thing to pin down.
+**Proof:**
+
+| Offset | Contents |
+|---|---|
+| 0 | 20 bytes: SHA-1 over 44 bytes, its first 16 bytes then enciphered as one Twofish block |
+| 20 | 20 bytes of the story text from the position the other side asked for |
+| 40 | `0x10`, then three zero bytes |
+
+The 44 bytes are the eight words of the key with the three words `n` that the
+other side sent woven in: `k0 n0 k1 k2 n1 k3 k4 n2 k5 k6 k7`.
+
+The story text is 1739 bytes that both original programs contain
+(`core/data/story.bin`). A position beyond its last 20 bytes cannot be quoted;
+a server takes the caller's position modulo the number of valid ones.
+
+**Refusal:** the head of a challenge in a message of 44 bytes, with `0x01` at
+offset 40. `openkdxd` answers an unknown account and a wrong password alike.
+
+**Scrambling.** Each of the four messages is XORed with a keyless stream from
+its second word on, the same way in both directions:
+
+    x = be32(first word of the message)
+    for each later word w:  x = 2 * x + 0x4878;  w ^= x        (mod 2^32, big-endian)
+
+The first word of openers, challenges and refusals is a sequence number XOR
+`0x201F7790`. A proof keeps its own first word.
+
+## Frames
+
+After the handshake everything is a frame: a header block of 16 bytes and a
+payload padded to a multiple of 16, enciphered block by block (ECB) under the
+connection's key.
+
+| Header field | Bits | Contents |
+|---|---|---|
+| reference | 32 | the sender's running number; a reply repeats its request's |
+| type | 32 | the message, see [commands.md](commands.md) |
+| counter | 16 | 1 in a reply, 0 otherwise |
+| (unknown) | 16 | zero in everything seen |
+| length | 32 | payload bytes without the padding |
+
+Before it is enciphered the header is scrambled without a key. With
+`p0` the reference, `p1` the type, `p2` counter and unknown field together and
+`p3` the length:
+
+    w0 = ror(p1, 19) ^ 0x6e7dfd34
+    w1 = rol(p2, 26) ^ 0xe152da04
+    w2 = rol(p0,  7) ^ 0xa95a759b
+    w3 = ror(p3,  3) ^ 0x06992e25
+
+For example `6e717d34 e152da04 82a501ca a6992e60`, captured from the original
+client, is type 100 with 557 bytes.
+
+The padding repeats the four bytes, in little-endian order, of
+`reference * 0x41C64E6D + 0x3039`.
+
+The cipher has no initial vector and frames carry no checksum: equal blocks
+look equal, and changed data is not detected.
+
+## Messages
+
+Payloads are fixed layouts, one for each type. Strings have their lengths in
+the fixed part and follow it. Text is UTF-8, or Latin-1 from some old clients;
+a line may end in CR. Times are milliseconds since 1900-01-01 UTC in 64 bits,
+0 for none.
+
+A type 1 message reports the outcome of a request: two 16-bit numbers, 0/0 for
+done and anything else for a refusal, and the type of the request in 32 bits.
+Not every request gets one. A request for data is answered by the data.
+
+The types come in groups:
+
+| Types | Subject |
+|---|---|
+| 100 to 191 | session, users, server settings and history |
+| 200 to 223 | chat |
+| 300, 301 | private messages |
+| 400 to 453 | files |
+| 502 to 551 | accounts and classes |
+| 600 to 614 | news |
+| 700 to 721 | trackers |
+| 800 to 804 | process monitor |
+| 900 to 905 | remote display |
+| 1000 to 1003 | voice |
+| 1100 to 1107 | folder access |
+
+### After a login
+
+The client sends Set Identity (100) with its name, colours and icon, and joins
+the public chat (202, chat 1). The server sends the user list (101), Server
+Info (105) with the client's user id and the transfer key, and its welcome
+text (107) if it has one. A client that is idle sends a Ping (108) now and
+then; this one does every two minutes.
+
+### Transfers
+
+On a connection opened with the user id and the transfer key:
+
+| Download | Upload |
+|---|---|
+| 412, the path | 415, the folder, name, size and dates |
+| 413, size and dates | 416, how many bytes the server already holds |
+| 414 frames with the data | 417, one frame with the rest of the file |
+| 414, empty | 417, empty |
+| | 418, done |
+
+An empty file takes two empty 417 frames; with one, the original server never
+confirms. One connection can carry several transfers one after another, with
+folder listings between them; the original client moves whole folders that way.
+A frame cannot declare 4 GB or more, and this implementation refuses files of
+that size.
+
+### Trackers
+
+700 asks for the groups (701), 702 with the name of a group for its servers
+(703). A group without servers is answered with an empty payload. A tracker
+sends its welcome text (107) of its own accord after the handshake, and no
+Server Info or user list.
+
+## Addresses in the original server
+
+For `tools/trace.py`, in KDX Server 1.620 for Linux:
+
+| Routine | Address |
+|---|---|
+| Twofish key schedule | `0x8062840` |
+| Twofish encrypt, decrypt | `0x806565c`, `0x8066024` |
+| SHA-1 | `0x807bbfc` |
+| frame builder | `0x80863b4` |
+| handshake: build, parse, verify | `0x808751c`, `0x8085a04`, `0x808584c` |

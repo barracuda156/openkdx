@@ -22,8 +22,8 @@ Written 2026-12-26.
 | Chat rooms other than the public one, topics, invitations | not started |
 | File search | not started |
 | Accounts and other administration, voice, client-to-client links | not started |
-| Listing a server of our own on a tracker | not started; only a server needs it |
-| Server | not started; the tests hold a small one |
+
+The server is a library of its own beside this one, see [server.md](server.md).
 
 ## The interface
 
@@ -157,7 +157,7 @@ info, aliases, user icons) on 2026-12-27:
 
 | | Linux x86-64 | G5, 10.6.8 | G4 mini, 10.6.8 |
 |---|---|---|---|
-| the eight tests | pass, also under the address, undefined-behaviour and thread sanitizers | pass | pass |
+| the client's nine tests | pass; all but `test_tracker` also under the address, undefined-behaviour and thread sanitizers | pass | all but `test_tracker` run, pass |
 | original server 1.620 (guest and account) | all commands above, files of 0 B to 5 MB identical both ways | not run | not run |
 | kadex's server | not run | `live-test.sh` passes, 20 MB both ways | `live-test.sh` passes, 20 MB both ways |
 
@@ -192,9 +192,11 @@ hand against the original server).
 
 ## Protocol notes from this work
 
-The reference for the protocol is kadex (`protocol.md` and its Rust code);
-`docs/protocol.md` here is older and partly superseded. What was learnt or
-confirmed while writing the core:
+The original programs decide what is right. [protocol.md](protocol.md)
+describes what the core does; kadex (`protocol.md` and its Rust code) covers
+more of the protocol, but is wrong or silent in places. What follows was found
+or confirmed against the original programs while writing the core. "kadex"
+means its state of December 2026 (commit b90d79c).
 
 - A reply repeats the reference of its request and has the header counter 1.
   The core matches replies by that and by nothing else. kadex's server sends a
@@ -204,9 +206,8 @@ confirmed while writing the core:
   list request, only the data. kadex's server sends both.
 - The original server answers a list request for an empty folder with a 401
   that has no payload at all, not a count of zero. kadex's server sends the
-  count. The core reads both as an empty folder; it took the first for a
-  broken answer until 2026-12-27, so a folder just created could not be
-  opened on the original server.
+  count, and its parser takes the empty payload for a broken answer. The core
+  reads both as an empty folder.
 - Trackers, checked on 2026-12-27 against the original `KDXTrackerServ`
   1.110 for Linux on this host and, in one short session, against a public
   tracker of long standing. kadex's description of the client's side holds:

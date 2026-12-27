@@ -9,14 +9,11 @@ What is proven about the record frame (server builder at 0x80863B4):
   * A record is a 16-byte header block encrypted first, then the body encrypted
     block-by-block in ECB.
   * The final partial body block is zero-extended and its tail filled from an
-    ANSI-C LCG (`x = x*0x41C64E6D + 0x3039`) seeded from the record length,
+    ANSI-C LCG (`x = x*0x41C64E6D + 0x3039`) seeded from the frame reference,
     then that block is encrypted too.
   * The session object carries the sanity magic 0x2AA24AEC at offset 0.
-  * Body fields are (id, length, bytes) tuples; e.g. the first server record
-    carries id 2, length 10, "New Server" and the version 1620 (0x654).
-
-Still open: the exact header-block field layout (it is additionally scrambled,
-so a raw decrypt of the header does not read as plain type+length yet).
+  * The header block is scrambled without a key before it is encrypted, and
+    bodies are fixed layouts, one for each type; see docs/protocol.md.
 """
 from __future__ import annotations
 
@@ -40,13 +37,13 @@ def lcg_next(state: int) -> int:
     return (state * LCG_MULT + LCG_ADD) & MASK32
 
 
-def pad_final_block(partial: bytes, length_seed: int) -> bytes:
+def pad_final_block(partial: bytes, ref: int) -> bytes:
     """Zero-extend a short final body block and fill the tail from the LCG.
 
-    The server computes one LCG word from the record length and writes it across
+    The server computes one LCG word from the frame reference and writes it across
     the padding words of the final block before encrypting it.
     """
     assert 0 <= len(partial) < 16
-    pad_word = lcg_next(length_seed)
+    pad_word = lcg_next(ref)
     filler = pad_word.to_bytes(4, "little") * 4
     return (partial + filler)[:16]

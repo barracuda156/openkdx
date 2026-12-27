@@ -1,8 +1,8 @@
 """KDX handshake: key confirmation.
 
 Both peers derive a 256-bit Twofish key (for a guest / empty password it is
-SHA1("") expanded to 32 bytes; see docs/protocol.md for the open question on the
-three non-hash words).  Neither side transmits the key.  Instead each proves it
+SHA1("") spread over 32 bytes with three constant words; docs/protocol.md has the
+rule for other passwords).  Neither side transmits the key.  Instead each proves it
 by sending Twofish( SHA1( interleave(key, nonces) ) ), where the three 32-bit
 nonces come from the preceding 36-byte hello messages (one direction uses the
 nonce triple at session+0x68, the other the triple at session+0x74).
