@@ -118,7 +118,8 @@ as kadex's alone.
   (1/13) when the target appeared meanwhile and `replace` was not given, or is
   not a regular file. The modification time is set with `utimes()`; the
   creation time of an upload cannot be set portably and is not.
-- A second `beginUpload()` of the same file is refused with 1/13.
+- A second `beginUpload()` of the same file is refused with 1/13. Files are
+  compared by device and inode, so two spellings of one name count as one.
 - Moving, renaming or trashing a folder that holds an upload in progress is
   refused with 1/20.
 - Times: the creation time is the birth time on Mac OS X when the system has
@@ -127,20 +128,43 @@ as kadex's alone.
   put in place of a file cannot hang the server, then made blocking and
   close-on-exec. A partial is opened with `O_NOFOLLOW` where the system has it.
 
-## Folders the original treats specially (not implemented)
+## What a folder allows
 
-From kadex (§6.3, §7.3, §7.8 and `files_srv.rs`): a fresh original server
-shares `Uploads [UL]` and `Admin Dropbox [DB]`. A folder is linked to a folder
-access item by putting the item's name in square brackets at the end of the
-folder's name. In a 401 the original gives its two own folders the kind word
-0x01000002, the subtype 5 (`[UL]`, an uploads folder) or 4 (`[DB]`, a drop
-box), and at `+0x30` the linked folder id of their access item (0x2b and
-0x2c); the client draws its icons from these, and an invented id draws
-warning signs. In a 410 the same folders read kind 2 and subtype 0. A drop box
-is a folder things go into and cannot be listed or read back. The original
-refused a 402 at the volume root with 3/118, presumably because its stock
-`[Default]` access item does not allow making folders. None of this is done
-here: every folder is kind 2, subtype 3, id 0.
+`folder_rules.hpp` has the three folder access items a fresh original server
+has (protocol.md §7.8), and `Share::rightsIn()` finds the one that holds for a
+folder: the tag in square brackets at the end of its name, `[UL]` or `[DB]`
+without regard to ASCII case, else that of the nearest folder around it, else
+the default. Class 0 may do everything everywhere. Each request asks for:
+
+| Request | Needs, by the bits of §7.8 |
+|---|---|
+| 400 | see and see content in the folder around it, see in the folder itself; without see content there the list is empty |
+| 409 | see and see content in the folder around it; a folder whose content may not be seen counts 0 items |
+| 412 | read in the item's folder and, for an alias, also in its target's |
+| 415 | create files; to replace a file also modify contents, and *Can Delete* |
+| 402 | create folders |
+| 403 | alias out of the source, alias into the destination |
+| 407 | move out of the source, move into the destination |
+| 405 | delete |
+| 411 | rename |
+
+A refusal is 1/20. The original refused a 402 at the root with 3/118.
+
+- The rule goes by where a path leads after links are resolved, so an alias to
+  a drop box does not open it. A place outside the root, with
+  `follow_outside_links`, has the default rule.
+- A path that does not exist is judged by the deepest folder on it that does.
+  A drop box therefore answers the same for a name in it that exists and one
+  that does not.
+- On Mac OS X names are compared as the volume has them, not as the request
+  spells them: HFS+ also opens a file under another case or with characters it
+  ignores, and `.Trash` or a tag could be reached around the check.
+- In a 401 a `[UL]` folder has the subtype 5 and the id 0x2b and a `[DB]`
+  folder 4 and 0x2c, from which the original client draws its icons. The
+  original gives its own two folders the kind word 0x01000002; they are sent
+  with the plain 2 here.
+- The owner of a drop box, who on the original sees into it, is not recorded.
+- The rules cannot be changed: requests 1100 to 1107 are not answered.
 
 ## Not verified
 
@@ -149,8 +173,8 @@ and the meaning of `+0x2c`; the 401 record of an alias beyond its kind word;
 the guessed media types; the padding of `exttype/` in a 413; the case rule for
 extensions; every error code and the 0/0 of the writes; what the original does
 with a Latin-1 name; and the listing order. The behaviour on Mac OS X (birth
-time, case-insensitive renames, `/tmp` behind a link) was written for but only
-run on Linux.
+time, case-insensitive renames, `/tmp` behind a link, names on disk) was
+written for but only run on Linux.
 
 ## Interface notes for the lead
 
