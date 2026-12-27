@@ -199,7 +199,7 @@ void applyLine(const std::string &folder, const std::string &key, const std::str
 	else if (key == "max_transfers_per_user")
 		c.maxTransfersPerUser = static_cast<unsigned>(number(1, 1000));
 	else if (key == "idle_timeout")
-		c.idleTimeout = static_cast<unsigned>(number(0, 86400000));
+		c.idleTimeout = static_cast<unsigned>(number(0, 86400));
 	else
 		throw Failure{"unknown key " + key};
 }

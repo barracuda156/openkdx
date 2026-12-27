@@ -31,7 +31,7 @@ A path not starting with `/` is relative to the folder of the configuration file
 | `max_connections` | `maxConnections` | 1 to 100000 |
 | `max_per_address` | `maxPerAddress` | 1 to 100000 |
 | `max_transfers_per_user` | `maxTransfersPerUser` | 1 to 1000 |
-| `idle_timeout` | `idleTimeout` | 0 to 86400000 |
+| `idle_timeout` | `idleTimeout` | seconds, 0 to 86400; 0 never |
 
 ## Decisions
 
@@ -39,7 +39,5 @@ A path not starting with `/` is relative to the folder of the configuration file
   A greeting file that cannot be read or is too large is named at the `greeting_file` line.
 - `port = 0` is refused, though the struct allows it (tests use it directly).
 - An empty `share` or `data` stays empty and is not made relative.
-- `ServerConfig::idleTimeout` is commented as seconds; the range 0 to 86400000 suggests
-  milliseconds. The value is stored as given; the engine must decide which it is.
 - Numbers are plain decimal digits, up to nine of them; no sign, no spaces inside.
 - Not verified: text with bytes that are not UTF-8 is stored as it is.

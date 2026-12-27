@@ -160,8 +160,8 @@ int main()
 	const char *numbers[] = {"port", "max_connections", "max_per_address",
 	                         "max_transfers_per_user", "idle_timeout"};
 	const char *tooLow[] = {"0", "0", "0", "0", nullptr};
-	const char *tooHigh[] = {"65536", "100001", "100001", "1001", "86400001"};
-	const char *highOk[] = {"65535", "100000", "100000", "1000", "86400000"};
+	const char *tooHigh[] = {"65536", "100001", "100001", "1001", "86401"};
+	const char *highOk[] = {"65535", "100000", "100000", "1000", "86400"};
 	for (int i = 0; i < 5; i++) {
 		const std::string key = numbers[i];
 		bad("\n" + key + " = " + tooHigh[i] + "\n", 2);

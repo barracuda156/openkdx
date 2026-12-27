@@ -26,5 +26,5 @@ max_connections = 256
 max_per_address = 16
 # The most transfers at once for one user (1 to 1000).
 max_transfers_per_user = 8
-# Idle time after which a login is dropped; 0 never (0 to 86400000).
+# Seconds without a request after which a login is dropped; 0 never (0 to 86400).
 idle_timeout = 0
