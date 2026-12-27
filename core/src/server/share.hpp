@@ -52,7 +52,81 @@ public:
 	void abandonUpload(const UploadFile &file);
 
 	// Everything above is relied on by other code and stays as it is.
+
+	// The shared folder as open() resolved it.
+	const std::string &root() const { return root_; }
+
+	// 400: what a 401 lists, in the order it lists it.
+	ErrorCode list(const proto::Names &folder, std::vector<proto::FileItem> &out);
+	// 409: the item as a 410 describes it; folderWord holds the number of
+	// items in a folder.
+	ErrorCode info(const proto::Names &path, proto::FileItem &out);
+
+	// 402.
+	ErrorCode createFolder(const proto::Names &parent, const std::string &name);
+	// 403, 405 and 407 act on items of one folder. Every item is checked
+	// before any is touched; a failure on the way stops the rest.
+	ErrorCode createAliases(const proto::Names &destination, const proto::Names &parent,
+	                        const proto::Names &names);
+	ErrorCode moveToTrash(const proto::Names &parent, const proto::Names &names);
+	ErrorCode move(const proto::Names &destination, const proto::Names &parent,
+	               const proto::Names &names);
+	// 411. path names the item itself.
+	ErrorCode rename(const proto::Names &path, const std::string &newName);
+	// 421.
+	ErrorCode emptyTrash();
+
+private:
+	struct Writing {
+		std::string partial;
+		std::string target;
+		std::uint64_t size = 0;
+		bool replace = false;
+	};
+
+	std::vector<Writing>::iterator writing(const std::string &partial);
+	bool busy(const std::string &path) const;
+
+	std::string given_;
+	std::string root_;
+	bool followOutside_ = false;
+	bool open_ = false;
+	std::vector<Writing> writing_;
 };
+
+namespace files {
+
+// What the original server answers a path or a name it cannot use with.
+constexpr ErrorCode kBadPath{1, 10};
+
+constexpr std::uint32_t kKindFile = 1;
+constexpr std::uint32_t kKindFolder = 2;
+constexpr std::uint32_t kKindFileAlias = 4;
+constexpr std::uint32_t kKindFolderAlias = 0x44;
+
+constexpr std::uint64_t kFolderSize = 4096;
+constexpr std::uint32_t kListFolderWord = 0xffff;
+constexpr std::uint8_t kFolderSubtype = 3;
+
+constexpr std::size_t kPathNamesMax = 64;
+constexpr std::size_t kPathBytesMax = 4096;
+inline constexpr char kTrashFolder[] = ".Trash";
+
+enum class NameKind { Good, Hidden, Bad };
+NameKind judgeName(const std::string &name);
+
+// What the original server makes of a file from its name.
+struct FileType {
+	std::uint8_t code = 0;  // +0x34 of a 401 record
+	std::string listingTag; // string 2 of a 401 record
+	std::string mime;       // of a 413 and a 410
+};
+FileType typeOfName(const std::string &name);
+
+// The hidden file an upload of name is written to.
+std::string partialName(const std::string &name);
+
+} // namespace files
 
 } // namespace srv
 } // namespace kdx

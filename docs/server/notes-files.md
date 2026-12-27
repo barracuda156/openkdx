@@ -1,0 +1,163 @@
+# Server part: files
+
+## What it does
+
+`Share` (`core/src/server/share.{hpp,cpp}`) is the shared folder on disk.
+`files_wire.{hpp,cpp}` reads and writes the file messages as a server sees
+them. `handlers_files.cpp` answers 400 Get File List, 402 Create Folder, 403
+Create Alias, 405 Move To Trash, 407 Move, 409 Get File Info, 411 Set File Info
+(rename) and 421 Empty Trash. Everything else in 400 to 423 is left to the
+session layer. Transfers (412 to 418) are the lead's; this part gives them
+`openDownload()`, `beginUpload()`, `finishUpload()`, `abandonUpload()` and the
+412, 413, 415 and 416 payloads.
+
+## What it keeps on disk
+
+Nothing but the shared folder itself, and two kinds of hidden item in it:
+
+- `<root>/.Trash/`, made by the first 405, mode 0700. An item keeps its name
+  there; when the name is taken, `.2`, `.3` and so on are added (the name is
+  cut at a character boundary to stay within 255 bytes).
+- A partial upload, in the destination folder: `.` + name + `.kdxpart`, or
+  `.` + the SHA-1 of the name in hex + `.kdxpart` when that would pass 255
+  bytes.
+
+## Paths and names
+
+Names arriving off the network go through `wireText()`, so a Latin-1 name from
+an old client is looked for, and created, under its UTF-8 spelling. kadex
+refuses such a name instead. A name on disk that is not valid UTF-8 is not
+listed.
+
+A name is checked as decided (1 to 255 bytes, no `/`, no NUL, not `.` or
+`..`, no leading dot). A bad name, a path of more than 64 names or 4096 bytes,
+and a payload that does not parse are refused with 1/10, which is what the
+original server answers a 409 with a malformed path (protocol.md §7.10);
+kadex answers every file request that way and so does this. A path through a
+hidden name is answered as not found. A new name that is bad or hidden is
+refused with 1/10.
+
+Each path is checked as decided: the path string is built under the root,
+`realpath()` resolves it (for an item to be acted on or created, its folder),
+and the result must be the root or inside it. In addition, no name below the
+root in the result may begin with a dot, so a link cannot lead into `.Trash`
+or onto a partial file. Only the end of the path is checked, so a path that
+leaves the root through a link and comes back in through another is allowed;
+whatever it reaches is inside. The root is resolved once in `open()`, which
+also makes the root folder (one level) if it is missing.
+
+A symbolic link is an alias. In a 401 it carries kind 4 or 0x44 and otherwise
+the record its target would have; the type is taken from the target's name. A
+link whose target is missing, hidden, or outside the root without
+`followOutsideLinks` is not listed and cannot be passed through, but it can
+still be renamed, moved or put in the trash by name. FIFOs, sockets and
+devices are never listed or served.
+
+## The replies, and where they come from
+
+401: the original server's layout (§6.3 and the captures in kadex's
+`files_srv.rs`). An empty folder gets a 401 with no payload, as the original
+sends. A folder: size 4096, kind 2, `+0x2c` 0xffff, subtype 3, no type string.
+A file: its size, kind 1, `+0x2c` 0, and the type code and type string the
+original server gives:
+
+- an extension of one to three characters that its table knows: the code from
+  the table and no type string (`txt` 0x10, `c` 0x11, `htm` 0x12, `jpg` 0x1f,
+  `tif` 0x20, `png` 0x23, `wav` 0x29, `mp3` 0x2c, `mpg` 0x33, `mp4` 0x36,
+  `zip` 0x3d, `pdf` 0x4b, all measured by kadex against the 1.620 server);
+- an extension of one to three characters it does not know: code 0 and
+  `exttype/<ext>` padded with spaces to three characters (`exttype/md `);
+- no extension, or one of four characters or more: code 1, no type string.
+
+Extensions are compared without regard to ASCII case and the tag is written in
+lower case; the original's handling of case is not known.
+
+413 type: the table's media type, `exttype/<ext>` (padded as in a 401) for an
+unknown short extension, and `data` for the rest, as kadex measured. The table
+holds only what has been seen: `text/plain`, `text/source`, `text/html`,
+`image/jpeg`, `archive/zip` and `app/pdf` are measured; the media types for
+`tif`, `png`, `wav`, `mp3`, `mpg` and `mp4` are guesses (`image/png` is at
+least among the strings in the vendor's binary). Whether the original pads
+`exttype/md ` in a 413 as it does in a 401 is not known.
+
+410: the original server's layout, read from the answers in
+`core/tests/test_files.cpp`: the eight bytes `00000039 000000bf`, then the
+record with no padding. Their meaning is not known and they are sent as
+captured. Kind 1, 2, 4 or 0x44; subtype 0; `+0x2c` is 0 for a file and, for a
+folder, the number of items a listing of it shows (inferred from the four
+captured folders, which give 4, 2, 6 and 3); the type string is `folder`,
+`alias/folder` or the 413 type of the file. The root is named `Default`.
+
+The writes answer 0/0. What the original sends for them is not recorded
+anywhere. Errors: a missing folder 3/104, a missing item 3/102 (3/103 for a
+download), a name in use 1/13, a folder moved into itself and a rename of the
+root 1/2, and 1/20 for what the file system refuses, for a move across
+volumes, and for a folder that holds an upload in progress.
+
+No 401 is pushed after a change. kadex's server pushes one; its own comments
+say that this copies its earlier Python server and that nothing about the
+original's answers to the writes was recorded. `docs/core.md` notes the push
+as kadex's alone.
+
+## Decisions that were mine
+
+- 402 needs `kUpload`. kadex's code says no sweep has found the bit the
+  original asks for, and chooses *Can Upload Files/Folders*; so do I.
+- 403, 405 and 407 check every name (it exists, the new place is free, a
+  folder is not moved into itself) before touching any, then act in order and
+  stop at the first failure. kadex acts on each, ignores failures and always
+  answers 0/0.
+- At most 4096 names in one block of a request.
+- A listing examines at most 65536 directory entries and is cut to fit 1 MiB.
+  Order: folders first, then names compared without ASCII case, as kadex.
+- 421 removes at most 20000 entries per request and 256 levels deep, so one
+  request cannot hold the server's one thread for long; what is left goes with
+  the next 421. It never follows a link.
+- `finishUpload()` refuses (1/2) a partial whose size is not the declared
+  size, and keeps it for a later attempt; kadex does the same. It also refuses
+  (1/13) when the target appeared meanwhile and `replace` was not given, or is
+  not a regular file. The modification time is set with `utimes()`; the
+  creation time of an upload cannot be set portably and is not.
+- A second `beginUpload()` of the same file is refused with 1/13.
+- Moving, renaming or trashing a folder that holds an upload in progress is
+  refused with 1/20.
+- Times: the creation time is the birth time on Mac OS X when the system has
+  it, else the modification time, as kadex does on Linux.
+- Download and upload descriptors are opened with `O_NONBLOCK` so that a FIFO
+  put in place of a file cannot hang the server, then made blocking and
+  close-on-exec. A partial is opened with `O_NOFOLLOW` where the system has it.
+
+## Folders the original treats specially (not implemented)
+
+From kadex (§6.3, §7.3, §7.8 and `files_srv.rs`): a fresh original server
+shares `Uploads [UL]` and `Admin Dropbox [DB]`. A folder is linked to a folder
+access item by putting the item's name in square brackets at the end of the
+folder's name. In a 401 the original gives its two own folders the kind word
+0x01000002, the subtype 5 (`[UL]`, an uploads folder) or 4 (`[DB]`, a drop
+box), and at `+0x30` the linked folder id of their access item (0x2b and
+0x2c); the client draws its icons from these, and an invented id draws
+warning signs. In a 410 the same folders read kind 2 and subtype 0. A drop box
+is a folder things go into and cannot be listed or read back. The original
+refused a 402 at the volume root with 3/118, presumably because its stock
+`[Default]` access item does not allow making folders. None of this is done
+here: every folder is kind 2, subtype 3, id 0.
+
+## Not verified
+
+Nothing here has met the original client. In particular: the 410 lead bytes
+and the meaning of `+0x2c`; the 401 record of an alias beyond its kind word;
+the guessed media types; the padding of `exttype/` in a 413; the case rule for
+extensions; every error code and the 0/0 of the writes; what the original does
+with a Latin-1 name; and the listing order. The behaviour on Mac OS X (birth
+time, case-insensitive renames, `/tmp` behind a link) was written for but only
+run on Linux.
+
+## Interface notes for the lead
+
+- `parseDownloadRequest()` returns nothing both for a payload shorter than the
+  24-byte header, which the original drops silently, and for one whose path
+  does not parse, which it refuses with a type-1 (§7.4). To tell them apart,
+  check the length before calling it.
+- Files of 4 GiB and more are not refused here; kadex refuses them before the
+  413.
+- `Share` owns no descriptors: the caller closes the ones it is given.
