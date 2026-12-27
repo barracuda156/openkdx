@@ -530,13 +530,6 @@ const proto::NewsMessage *NewsStore::message(std::uint32_t groupId, std::uint32_
 	return nullptr;
 }
 
-std::optional<std::uint8_t> NewsStore::classOf(const Session &session) const
-{
-	if (!classOf_)
-		return std::nullopt;
-	return classOf_(session);
-}
-
 std::string NewsStore::groupsFile() const
 {
 	return folder_ + "/groups.txt";

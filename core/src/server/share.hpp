@@ -1,6 +1,7 @@
 #pragma once
 
 #include "files.hpp"
+#include "server/folder_rules.hpp"
 #include "server/session.hpp"
 
 #include <cstdint>
@@ -56,6 +57,14 @@ public:
 	// The shared folder as open() resolved it.
 	const std::string &root() const { return root_; }
 
+	// What an account of this class may do in a folder. Rules go by where a
+	// path leads, not by how it is spelt. One that does not exist is judged
+	// by the deepest folder on it that does, so that asking tells nothing.
+	ErrorCode rightsIn(const proto::Names &folder, std::uint8_t classId, Rights &out) const;
+	// The same for reading an item: the folder it is named in and, for an
+	// alias, the one its target is in must both allow it.
+	ErrorCode rightsOver(const proto::Names &item, std::uint8_t classId, Rights &out) const;
+
 	// 400: what a 401 lists, in the order it lists it.
 	ErrorCode list(const proto::Names &folder, std::vector<proto::FileItem> &out);
 	// 409: the item as a 410 describes it; folderWord holds the number of
@@ -82,6 +91,8 @@ private:
 		std::string target;
 		std::uint64_t size = 0;
 		bool replace = false;
+		std::uint64_t device = 0;
+		std::uint64_t inode = 0;
 	};
 
 	std::vector<Writing>::iterator writing(const std::string &partial);

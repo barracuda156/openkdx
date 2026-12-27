@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+struct stat;
+
 // The accounts of a server and their classes, kept in one file.
 
 namespace kdx {
@@ -83,6 +85,16 @@ public:
 	// Why a change was refused, in the terms the requests answer with.
 	enum class Refusal { None, Invalid, NoSuch, Taken, Denied, Full, Unwritten };
 
+	// Reads the file again if it is not the one last read or written: the
+	// operator's tool and the operator's editor change it too. Every change
+	// below does this first. Failed: the file is damaged; the accounts stay
+	// as they were and nothing is written over it. A file that is gone is
+	// left to the next change to write again.
+	enum class Refresh { Same, Read, Failed };
+	Refresh refresh(std::string &error);
+	// Grows whenever refresh() has read the file.
+	std::uint32_t generation() const { return generation_; }
+
 	const std::string &file() const { return file_; }
 	// Sorted by login, bytewise.
 	const std::vector<Entry> &entries() const { return entries_; }
@@ -105,11 +117,28 @@ public:
 	               std::string &error);
 	Refusal setClass(std::uint8_t id, const std::string &name, const PrivBits &bits,
 	                 const std::string &by, std::uint64_t now, std::string &error);
-	// The time of a login, for 510 and 513. Kept even when the file cannot be
-	// written.
+	// The time of a login, for 510 and 513, to the minute. Kept even when the
+	// file cannot be written.
 	bool noteLogin(std::string_view login, std::uint64_t now, std::string &error);
 
 private:
+	// What tells one state of the file from another.
+	struct Stamp {
+		std::uint64_t device = 0;
+		std::uint64_t inode = 0;
+		std::int64_t size = -1;
+		std::int64_t modified = 0;
+
+		bool operator==(const Stamp &o) const
+		{
+			return device == o.device && inode == o.inode && size == o.size &&
+			       modified == o.modified;
+		}
+	};
+
+	static Stamp stampOf(const struct stat &st);
+	Refresh read(bool &missing, std::string &error);
+	bool current(std::string &error);
 	Entry *lookup(std::string_view login);
 	bool commit(std::vector<Entry> entries, std::vector<Class> classes, std::string &error);
 
@@ -117,6 +146,8 @@ private:
 	std::vector<Class> classes_;
 	std::vector<Entry> entries_;
 	bool loaded_ = false;
+	Stamp stamp_;
+	std::uint32_t generation_ = 0;
 };
 
 namespace priv {

@@ -43,8 +43,10 @@ void onDisconnect(Session &s, const Request &r)
 		victim->push(chat::op::kDisconnectMessage, chat::buildDisconnectMessage(d->message, s.login()));
 	std::string line = who(s) + " disconnected " + who(*victim);
 	if (d->banSeconds != 0)
-		line += " and asked for a ban of " + std::to_string(d->banSeconds) +
-		        " s, which this server does not keep";
+		line += hub.ban(victim->address(), d->banSeconds)
+		            ? " and banned " + victim->address() + " for " +
+		                  std::to_string(d->banSeconds) + " s"
+		            : " and asked for a ban, but this machine is never banned";
 	hub.log(line);
 	victim->close("disconnected by " + who(s));
 	s.done(r);
@@ -66,6 +68,8 @@ void onUserInfo(Session &s, const Request &r)
 	info.lastActive = unixSecondsToKdx(u->lastActive());
 	info.address = u->address() + ":" + std::to_string(u->port());
 	info.nickname = u->user().name;
+	info.realName = u->account().realName;
+	info.className = u->account().className;
 	info.login = u->login();
 	s.reply(r, chat::op::kUserInfo, chat::buildUserInfo(info));
 }

@@ -1,7 +1,12 @@
 // The server as a whole, with the real client talking to it over loopback.
 
+#include "channel.hpp"
 #include "check.hpp"
+#include "files.hpp"
+#include "messages.hpp"
 #include "server/accounts.hpp"
+#include "server/chat_wire.hpp"
+#include "server/session.hpp"
 
 #include <kdx/server.hpp>
 
@@ -17,6 +22,7 @@
 #include <vector>
 
 #include <dirent.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -108,6 +114,102 @@ private:
 
 	std::unique_ptr<Client> client_;
 	std::deque<Event> backlog_;
+};
+
+// A caller that sends any request it is told to and keeps the frames it gets.
+class Raw : public FrameSink {
+public:
+	Raw(std::uint16_t port, const hs::OpenerSpec &spec, const MasterKey &key)
+	{
+		std::string error;
+		channel_.reset(new Channel(resolveHost("127.0.0.1", port, error), key, spec));
+		CHECK(until([this] { return channel_->status() == Channel::Status::Open; }));
+	}
+	Raw(std::uint16_t port, const std::string &login, const std::string &password)
+	    : Raw(port, loginSpec(login), masterKey(password))
+	{
+	}
+
+	std::uint32_t send(std::uint32_t type, const Bytes &payload)
+	{
+		return channel_->link().send(type, payload);
+	}
+	Link &link() { return channel_->link(); }
+	// Everything queued has gone to the system.
+	void flush()
+	{
+		CHECK(until([this] { return !channel_->wantsWrite(); }));
+	}
+	// The next frame of this type; frames of others are thrown away.
+	Bytes frame(std::uint32_t type)
+	{
+		return frame(type, type).second;
+	}
+	std::pair<std::uint32_t, Bytes> frame(std::uint32_t type, std::uint32_t orType)
+	{
+		std::pair<std::uint32_t, Bytes> out;
+		CHECK(until([&] {
+			while (!frames_.empty()) {
+				out = std::move(frames_.front());
+				frames_.pop_front();
+				if (out.first == type || out.first == orType)
+					return true;
+			}
+			return false;
+		}));
+		return out;
+	}
+	bool closed()
+	{
+		return until([this] { return channel_->status() == Channel::Status::Failed; });
+	}
+
+	bool frameHeader(const FrameHeader &header) override
+	{
+		type_ = header.type;
+		body_.clear();
+		return true;
+	}
+	bool frameBody(const std::uint8_t *data, std::size_t size, bool last) override
+	{
+		body_.insert(body_.end(), data, data + size);
+		if (last)
+			frames_.emplace_back(type_, body_);
+		return true;
+	}
+
+private:
+	static hs::OpenerSpec loginSpec(const std::string &login)
+	{
+		hs::OpenerSpec spec;
+		spec.login = login;
+		return spec;
+	}
+	template <class Pred> bool until(Pred pred)
+	{
+		const SteadyClock::time_point deadline = SteadyClock::now() + kWait;
+		while (!pred()) {
+			if (SteadyClock::now() > deadline)
+				return false;
+			if (channel_->status() == Channel::Status::Failed)
+				return pred();
+			pollfd p{channel_->fd(), POLLIN, 0};
+			if (channel_->wantsWrite())
+				p.events |= POLLOUT;
+			if (::poll(&p, 1, 100) > 0) {
+				if (p.revents & POLLOUT)
+					channel_->onWritable();
+				if (p.revents & (POLLIN | POLLHUP | POLLERR))
+					channel_->onReadable(*this);
+			}
+		}
+		return true;
+	}
+
+	std::unique_ptr<Channel> channel_;
+	std::uint32_t type_ = 0;
+	Bytes body_;
+	std::deque<std::pair<std::uint32_t, Bytes>> frames_;
 };
 
 Bytes pattern(std::size_t n, std::uint32_t seed)
@@ -355,6 +457,170 @@ void testNews()
 	CHECK(b.next<NewsBody>().text == "The body.\nOf two lines.");
 }
 
+void testFolderRules()
+{
+	section("guests and the tags in folder names");
+	Running run;
+	const std::string share = run.top + "/share", local = run.top + "/local";
+	for (const char *f : {"/docs", "/Up [UL]", "/Box [DB]"})
+		CHECK(mkdir((share + f).c_str(), 0755) == 0);
+	writeFile(share + "/Box [DB]/secret", pattern(100, 1));
+	writeFile(share + "/Up [UL]/there", pattern(100, 2));
+	CHECK(symlink("Box [DB]/secret", (share + "/docs/peek").c_str()) == 0);
+	writeFile(local + "/new", pattern(5000, 3));
+	writeFile(local + "/there", pattern(5000, 4));
+
+	Probe g;
+	g->connect(run.guest("Gast"));
+	g.next<ServerInfo>();
+	const auto state = [&](std::uint32_t id) { return g.finished(id).state; };
+	const Path up{"Up [UL]"}, box{"Box [DB]"}, docs{"docs"};
+	CHECK(state(g->upload(local + "/new", up)) == TransferState::Done);
+	CHECK(readFile(share + "/Up [UL]/new") == pattern(5000, 3));
+	CHECK(state(g->upload(local + "/new", box)) == TransferState::Done);
+	CHECK(readFile(share + "/Box [DB]/new") == pattern(5000, 3));
+	CHECK(state(g->upload(local + "/new", docs)) == TransferState::Failed);
+	CHECK(state(g->upload(local + "/new", Path{})) == TransferState::Failed);
+	CHECK(state(g->upload(local + "/there", up)) == TransferState::Failed);
+	CHECK(readFile(share + "/Up [UL]/there") == pattern(100, 2));
+
+	CHECK(state(g->download(Path{"Up [UL]", "new"}, local + "/got")) == TransferState::Done);
+	CHECK(state(g->download(Path{"Box [DB]", "secret"}, local + "/no1")) == TransferState::Failed);
+	CHECK(state(g->download(Path{"docs", "peek"}, local + "/no2")) == TransferState::Failed);
+	g->listDir(box);
+	const DirListing list = g.next<DirListing>([&](const DirListing &l) { return l.path == box; });
+	CHECK(list.error.empty() && list.entries.empty());
+}
+
+struct Login {
+	Raw link;
+	std::uint32_t userId = 0;
+	MasterKey transferKey{};
+
+	Login(const Running &run, const std::string &login, const std::string &password)
+	    : link(run.server->port(), login, password)
+	{
+		link.send(proto::op::kSetIdentity, proto::buildSetIdentity(proto::Identity()));
+		const auto info = proto::parseServerInfo(link.frame(proto::op::kServerInfo));
+		CHECK(info);
+		userId = static_cast<std::uint32_t>(info->userId);
+		transferKey = info->transferKey;
+	}
+	Raw transfer(const Running &run) const
+	{
+		hs::OpenerSpec spec;
+		spec.userId = userId;
+		spec.demand = hs::kDemandTransfer;
+		return Raw(run.server->port(), spec, transferKey);
+	}
+};
+
+// How much of the file the server holds; nothing if it refuses.
+std::optional<std::uint64_t> offer(Raw &transfer, const std::string &name, std::size_t size)
+{
+	proto::UploadRequest request;
+	request.name = name;
+	request.size = size;
+	transfer.send(proto::op::kUpload, *proto::buildUploadRequest(request));
+	const auto answer = transfer.frame(proto::op::kUploadReady, proto::op::kError);
+	if (answer.first == proto::op::kError)
+		return std::nullopt;
+	return proto::parseUploadReady(answer.second);
+}
+
+void testResume()
+{
+	section("an upload that broke off goes on");
+	Running run;
+	const Bytes whole = pattern(300000, 9);
+	const Login a(run, "admin", "secret");
+	{
+		Raw t = a.transfer(run);
+		CHECK(offer(t, "part", whole.size()) == 0u);
+		Raw second = a.transfer(run);
+		CHECK(!offer(second, "part", whole.size())); // one writer at a time
+		t.link().beginFrame(proto::op::kUploadData, whole.size());
+		t.link().addBody(whole.data(), 100000);
+		t.flush();
+	}
+	const SteadyClock::time_point deadline = SteadyClock::now() + kWait;
+	std::uint64_t held = 0;
+	std::unique_ptr<Raw> t;
+	for (;;) {
+		t.reset(new Raw(a.transfer(run)));
+		if (const auto got = offer(*t, "part", whole.size())) {
+			held = *got;
+			break;
+		}
+		CHECK(SteadyClock::now() < deadline);
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	}
+	CHECK(held > 0 && held <= 100000);
+	t->link().beginFrame(proto::op::kUploadData, whole.size() - held);
+	t->link().addBody(whole.data() + held, whole.size() - held);
+	t->send(proto::op::kUploadData, Bytes());
+	t->frame(proto::op::kUploadDone);
+	CHECK(readFile(run.top + "/share/part") == whole);
+}
+
+void testPuttingOut()
+{
+	section("who is disconnected loses the transfers too");
+	Running run;
+	writeFile(run.top + "/share/large", pattern(30000000, 5));
+	Login admin(run, "admin", "secret");
+	Login guest(run, "guest", "");
+	Raw t = guest.transfer(run);
+	t.send(proto::op::kDownload, *proto::buildDownloadRequest({"large"}, true));
+	t.frame(proto::op::kDownloadReply);
+
+	Writer w(0x18);
+	w.setU32(0x00, guest.userId);
+	w.setU32(0x08, 60);
+	w.setU8(0x14, 3);
+	w.str("out");
+	admin.link.send(srv::chat::op::kDisconnectUser, w.take());
+	CHECK(loadBe32(admin.link.frame(proto::op::kUserDeparted).data()) == guest.userId);
+	CHECK(guest.link.closed());
+	CHECK(t.closed());
+	// The ban asked for does not hold here: loopback is never banned.
+	Probe again;
+	again->connect(run.guest("Gast"));
+	again.next<ServerInfo>();
+}
+
+void testAccountsFile()
+{
+	section("the accounts file changed by another program");
+	Running run;
+	srv::Accounts tool(run.top + "/data/accounts");
+	std::string error;
+	CHECK(tool.load(error));
+	const auto user = tool.classByName("User");
+	CHECK(user && tool.add("anna", "Anna K.", "first", *user, error));
+
+	ConnectOptions options = run.guest("Anna");
+	options.login = "anna";
+	options.password = "first";
+	Probe a;
+	a->connect(options);
+	const std::uint64_t id = a.next<ServerInfo>().userId;
+
+	// What the server wrote at that login, the tool keeps.
+	CHECK(tool.setPassword("anna", "second", error));
+	CHECK(tool.exact("anna")->details.lastLogin != 0);
+	Probe b;
+	b->connect(options);
+	b.next<Disconnected>();
+	options.password = "second";
+	b->connect(options);
+	CHECK(b.next<ServerInfo>().userId != id);
+
+	CHECK(tool.remove("anna", error));
+	a.next<Disconnected>();
+	b.next<Disconnected>();
+}
+
 } // namespace
 
 int main()
@@ -363,6 +629,10 @@ int main()
 	testLoginAndChat();
 	testFiles();
 	testNews();
+	testFolderRules();
+	testResume();
+	testPuttingOut();
+	testAccountsFile();
 	std::puts("ok");
 	return 0;
 }

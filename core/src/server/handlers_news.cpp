@@ -1,9 +1,9 @@
+#include "server/accounts.hpp"
 #include "server/handlers.hpp"
 #include "server/news_store.hpp"
 #include "server/news_wire.hpp"
 
 #include <algorithm>
-#include <cctype>
 
 namespace kdx {
 namespace srv {
@@ -23,48 +23,37 @@ void failed(Session &session, const Request &request, ErrorCode code, const std:
 	session.refuse(request, code);
 }
 
-bool inMask(std::uint32_t mask, std::uint8_t accountClass)
+// An administrator passes every mask.
+bool inMask(std::uint32_t mask, const Session &session)
 {
-	return accountClass < 32 && (mask >> (31 - accountClass) & 1) != 0;
+	const std::uint8_t c = session.account().classId;
+	return c == acct::kAdministratorClass || (c < 32 && (mask >> (31 - c) & 1) != 0);
 }
 
-bool mayRead(const NewsStore &store, const Session &session, const Group &g)
+bool mayRead(const Session &session, const Group &g)
 {
-	const std::optional<std::uint8_t> c = store.classOf(session);
-	return !c || *c == NewsStore::kAdminClass || inMask(g.readMask, *c);
+	return inMask(g.readMask, session);
 }
 
-bool mayPost(const NewsStore &store, const Session &session, const Group &g)
+bool mayPost(const Session &session, const Group &g)
 {
-	const std::optional<std::uint8_t> c = store.classOf(session);
-	return !c || *c == NewsStore::kAdminClass || inMask(g.postMask, *c);
+	return inMask(g.postMask, session);
 }
 
-bool sameLogin(const std::string &a, const std::string &b)
+bool isGuest(const Session &session)
 {
-	return a.size() == b.size() &&
-	       std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-		       return std::tolower(static_cast<unsigned char>(x)) ==
-		              std::tolower(static_cast<unsigned char>(y));
-	       });
-}
-
-bool isGuest(const NewsStore &store, const Session &session)
-{
-	const std::optional<std::uint8_t> c = store.classOf(session);
-	return session.login().empty() || sameLogin(session.login(), "guest") ||
-	       (c && *c == NewsStore::kGuestClass);
+	return acct::sameLogin(session.login(), "guest") ||
+	       session.account().classId == acct::kGuestClass;
 }
 
 // The poster always, and whoever else may read the group.
 void tell(Session &session, const Group &g, std::uint32_t type, const Bytes &payload)
 {
-	const NewsStore &store = session.hub().news();
 	bool reached = false;
 	for (Session *s : session.hub().sessions()) {
 		if (s == &session)
 			reached = true;
-		else if (!mayRead(store, *s, g))
+		else if (!mayRead(*s, g))
 			continue;
 		s->push(type, payload);
 	}
@@ -138,7 +127,7 @@ void getGroup(Session &session, const Request &request)
 		session.refuse(request, err::kNoSuch);
 		return;
 	}
-	if (!mayRead(store, session, *g)) {
+	if (!mayRead(session, *g)) {
 		session.refuse(request, err::kDenied);
 		return;
 	}
@@ -214,7 +203,7 @@ void getMessages(Session &session, const Request &request)
 		session.refuse(request, err::kNoSuch);
 		return;
 	}
-	if (!mayRead(store, session, *g)) {
+	if (!mayRead(session, *g)) {
 		session.reply(request, proto::op::kNewsMessages,
 		              news::buildMessages(g->id, {}, news::kHiddenMessagesWord));
 		return;
@@ -239,7 +228,7 @@ void getMessage(Session &session, const Request &request)
 		session.refuse(request, err::kNoSuch);
 		return;
 	}
-	if (!mayRead(store, session, *g)) {
+	if (!mayRead(session, *g)) {
 		session.refuse(request, err::kDenied);
 		return;
 	}
@@ -269,7 +258,7 @@ void postMessage(Session &session, const Request &request)
 		session.refuse(request, err::kNoSuch);
 		return;
 	}
-	if (!mayPost(store, session, *g)) {
+	if (!mayPost(session, *g)) {
 		session.refuse(request, err::kDenied);
 		return;
 	}
@@ -305,8 +294,8 @@ void deleteMessage(Session &session, const Request &request)
 	if (!deleter) {
 		const bool ownLatest = g && !g->messages.empty() &&
 		                       g->messages.back().id == ref->message &&
-		                       sameLogin(g->messages.back().login, session.login());
-		if (!ownLatest || isGuest(store, session)) {
+		                       acct::sameLogin(g->messages.back().login, session.login());
+		if (!ownLatest || isGuest(session)) {
 			session.refuse(request, err::kDenied);
 			return;
 		}

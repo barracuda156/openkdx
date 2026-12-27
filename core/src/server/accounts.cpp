@@ -15,6 +15,7 @@ namespace kdx {
 namespace srv {
 namespace {
 
+constexpr std::uint64_t kLoginGrain = 60 * 1000; // KDX time counts milliseconds
 constexpr std::size_t kFileMax = 4 * 1024 * 1024;
 constexpr std::size_t kStockClasses = 12;
 constexpr char kMagic[] = "openkdx-accounts 1";
@@ -431,7 +432,7 @@ std::string render(const std::vector<Accounts::Class> &classes,
 		return std::to_string(static_cast<unsigned long long>(v));
 	};
 	std::string t = "# openkdx accounts. A key opens its account as the password does: keep\n"
-	                "# this file private, and edit it only while the server is stopped.\n";
+	                "# this file private. A running server reads it again when it changes.\n";
 	t += kMagic;
 	t += '\n';
 	for (const Accounts::Class &c : classes) {
@@ -472,7 +473,8 @@ bool makeFolders(const std::string &file)
 	return true;
 }
 
-bool writeWhole(const std::string &file, const std::string &text, std::string &error)
+bool writeWhole(const std::string &file, const std::string &text, struct stat &written,
+                std::string &error)
 {
 	const std::string temporary = file + ".new";
 	int fd = -1;
@@ -494,7 +496,7 @@ bool writeWhole(const std::string &file, const std::string &text, std::string &e
 		else if (errno != EINTR)
 			failure = errno;
 	}
-	if (!failure && fsync(fd) != 0)
+	if (!failure && (fsync(fd) != 0 || fstat(fd, &written) != 0))
 		failure = errno;
 	if (fd != -1 && close(fd) != 0 && !failure)
 		failure = errno;
@@ -519,17 +521,29 @@ Accounts::Accounts(const std::string &file)
 bool Accounts::load(std::string &error)
 {
 	loaded_ = false;
-	std::FILE *f = std::fopen(file_.c_str(), "rb");
-	if (!f) {
-		if (errno != ENOENT) {
-			error = "cannot read " + file_ + ": " + std::strerror(errno);
-			return false;
-		}
+	bool missing = false;
+	const Refresh got = read(missing, error);
+	if (missing) {
 		classes_ = stockClasses();
 		entries_.assign(1, stockGuest());
-		loaded_ = true;
-		return true;
+		stamp_ = Stamp();
 	}
+	loaded_ = missing || got == Refresh::Read;
+	return loaded_;
+}
+
+// Failed or missing leaves what is held as it was.
+Accounts::Refresh Accounts::read(bool &missing, std::string &error)
+{
+	std::FILE *f = std::fopen(file_.c_str(), "rb");
+	if (!f) {
+		missing = errno == ENOENT;
+		if (!missing)
+			error = "cannot read " + file_ + ": " + std::strerror(errno);
+		return Refresh::Failed;
+	}
+	struct stat st {};
+	const bool known = fstat(fileno(f), &st) == 0;
 	std::string text;
 	char chunk[4096];
 	std::size_t n;
@@ -540,15 +554,44 @@ bool Accounts::load(std::string &error)
 	if (readError || text.size() > kFileMax) {
 		error = "cannot read " + file_ + ": " +
 		        (readError ? std::strerror(readError) : "the file is too large");
-		return false;
+		return Refresh::Failed;
 	}
 	Parsed p;
 	if (!parse(file_, text, p, error))
-		return false;
+		return Refresh::Failed;
 	classes_.swap(p.classes);
 	entries_.swap(p.entries);
-	loaded_ = true;
-	return true;
+	stamp_ = known ? stampOf(st) : Stamp();
+	return Refresh::Read;
+}
+
+Accounts::Stamp Accounts::stampOf(const struct stat &st)
+{
+	Stamp s;
+	s.device = static_cast<std::uint64_t>(st.st_dev);
+	s.inode = static_cast<std::uint64_t>(st.st_ino);
+	s.size = static_cast<std::int64_t>(st.st_size);
+	s.modified = static_cast<std::int64_t>(st.st_mtime);
+	return s;
+}
+
+Accounts::Refresh Accounts::refresh(std::string &error)
+{
+	struct stat st {};
+	if (!loaded_ || stat(file_.c_str(), &st) != 0)
+		return Refresh::Same;
+	if (stampOf(st) == stamp_)
+		return Refresh::Same;
+	bool missing = false;
+	const Refresh got = read(missing, error);
+	if (got == Refresh::Read)
+		generation_++;
+	return missing ? Refresh::Same : got;
+}
+
+bool Accounts::current(std::string &error)
+{
+	return refresh(error) != Refresh::Failed;
 }
 
 const Account *Accounts::find(std::string_view login) const
@@ -593,6 +636,8 @@ bool Accounts::add(const std::string &login, const std::string &realName,
 
 bool Accounts::remove(const std::string &login, std::string &error)
 {
+	if (!current(error))
+		return false;
 	const Entry *target = lookup(login);
 	if (!target) {
 		error = "there is no account " + login;
@@ -606,6 +651,8 @@ bool Accounts::remove(const std::string &login, std::string &error)
 bool Accounts::setPassword(const std::string &login, const std::string &password,
                            std::string &error)
 {
+	if (!current(error))
+		return false;
 	const Entry *target = lookup(login);
 	if (!target) {
 		error = "there is no account " + login;
@@ -658,6 +705,8 @@ Accounts::Entry *Accounts::lookup(std::string_view login)
 Accounts::Refusal Accounts::create(const Account &account, const std::string &comments,
                                    const std::string &by, std::uint64_t now, std::string &error)
 {
+	if (!current(error))
+		return Refusal::Unwritten;
 	if (!acct::validLogin(account.login)) {
 		error = "\"" + account.login + "\" is not a login: it takes 3 to 31 bytes of text, no "
 		        "control character, no ':' and no space at either end";
@@ -690,6 +739,8 @@ Accounts::Refusal Accounts::create(const Account &account, const std::string &co
 Accounts::Refusal Accounts::modify(const std::string &login, const Change &change,
                                    const std::string &by, std::uint64_t now, std::string &error)
 {
+	if (!current(error))
+		return Refusal::Unwritten;
 	const Entry *target = exact(login);
 	if (!target) {
 		error = "there is no account " + login;
@@ -728,6 +779,8 @@ Accounts::Refusal Accounts::modify(const std::string &login, const Change &chang
 
 Accounts::Refusal Accounts::erase(const std::string &login, std::string &error)
 {
+	if (!current(error))
+		return Refusal::Unwritten;
 	const Entry *target = exact(login);
 	if (!target) {
 		error = "there is no account " + login;
@@ -750,6 +803,8 @@ Accounts::Refusal Accounts::setKey(std::string_view login, const MasterKey &key,
 		error = "that is not the key of any password";
 		return Refusal::Invalid;
 	}
+	if (!current(error))
+		return Refusal::Unwritten;
 	const Entry *target = lookup(login);
 	if (!target) {
 		error = "there is no account " + std::string(login);
@@ -766,6 +821,8 @@ Accounts::Refusal Accounts::setClass(std::uint8_t id, const std::string &name,
                                      const PrivBits &bits, const std::string &by,
                                      std::uint64_t now, std::string &error)
 {
+	if (!current(error))
+		return Refusal::Unwritten;
 	if (id >= classes_.size()) {
 		error = "there is no class " + std::to_string(id);
 		return Refusal::NoSuch;
@@ -782,13 +839,17 @@ Accounts::Refusal Accounts::setClass(std::uint8_t id, const std::string &name,
 
 bool Accounts::noteLogin(std::string_view login, std::uint64_t now, std::string &error)
 {
+	const bool ok = current(error);
 	Entry *e = lookup(login);
 	if (!e) {
 		error = "there is no account " + std::string(login);
 		return false;
 	}
+	const std::uint64_t last = e->details.lastLogin;
+	if (ok && now >= last && now - last < kLoginGrain)
+		return true;
 	e->details.lastLogin = now;
-	return commit(entries_, classes_, error);
+	return ok && commit(entries_, classes_, error);
 }
 
 bool Accounts::commit(std::vector<Entry> entries, std::vector<Class> classes, std::string &error)
@@ -798,8 +859,10 @@ bool Accounts::commit(std::vector<Entry> entries, std::vector<Class> classes, st
 		return false;
 	}
 	std::sort(entries.begin(), entries.end(), byLogin);
-	if (!writeWhole(file_, render(classes, entries), error))
+	struct stat written {};
+	if (!writeWhole(file_, render(classes, entries), written, error))
 		return false;
+	stamp_ = stampOf(written);
 	entries_.swap(entries);
 	classes_.swap(classes);
 	return true;

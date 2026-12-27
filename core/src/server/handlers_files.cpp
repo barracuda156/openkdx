@@ -40,6 +40,30 @@ std::string counted(const Names &names, const Names &folder)
 	return std::to_string(names.size()) + " items in " + shown(folder);
 }
 
+Names parentOf(const Names &path)
+{
+	return path.empty() ? path : Names(path.begin(), path.end() - 1);
+}
+
+ErrorCode allowed(Session &session, const Names &folder, Rights needed)
+{
+	Rights have = 0;
+	const ErrorCode code =
+	    session.hub().share().rightsIn(folder, session.account().classId, have);
+	if (!code.ok())
+		return code;
+	return (have & needed) == needed ? err::kOk : err::kDenied;
+}
+
+// Whether the session may learn that there is something at path.
+ErrorCode mayLearnOf(Session &session, const Names &path)
+{
+	if (path.empty())
+		return err::kOk;
+	return allowed(session, parentOf(path), right::kSeeFolder | right::kSeeContent);
+}
+
+// A drop box can be listed, and is always empty.
 void getFileList(Session &session, const Request &request)
 {
 	const std::optional<Names> path = files::parsePath(request.payload);
@@ -48,11 +72,17 @@ void getFileList(Session &session, const Request &request)
 		return;
 	}
 	std::vector<proto::FileItem> items;
-	const ErrorCode code = session.hub().share().list(*path, items);
+	ErrorCode code = mayLearnOf(session, *path);
+	if (code.ok())
+		code = allowed(session, *path, right::kSeeFolder);
+	if (code.ok())
+		code = session.hub().share().list(*path, items);
 	if (!code.ok()) {
 		session.refuse(request, code);
 		return;
 	}
+	if (!allowed(session, *path, right::kSeeContent).ok())
+		items.clear();
 	std::size_t total = 4, keep = 0;
 	while (keep < items.size() && total + files::listedLength(items[keep]) <= kListPayloadMax)
 		total += files::listedLength(items[keep++]);
@@ -68,11 +98,15 @@ void getFileInfo(Session &session, const Request &request)
 		return;
 	}
 	proto::FileItem item;
-	const ErrorCode code = session.hub().share().info(*path, item);
+	ErrorCode code = mayLearnOf(session, *path);
+	if (code.ok())
+		code = session.hub().share().info(*path, item);
 	if (!code.ok()) {
 		session.refuse(request, code);
 		return;
 	}
+	if (item.isFolder() && !allowed(session, *path, right::kSeeContent).ok())
+		item.folderWord = 0;
 	session.reply(request, op::kFileInfo, files::buildFileInfo(item));
 }
 
@@ -89,8 +123,10 @@ void createFolder(Session &session, const Request &request)
 	}
 	Names path = r->parent;
 	path.push_back(r->name);
-	answer(session, request, session.hub().share().createFolder(r->parent, r->name),
-	       "created the folder " + shown(path));
+	ErrorCode code = allowed(session, r->parent, right::kCreateFolders);
+	if (code.ok())
+		code = session.hub().share().createFolder(r->parent, r->name);
+	answer(session, request, code, "created the folder " + shown(path));
 }
 
 void moveOrAlias(Session &session, const Request &request, bool alias)
@@ -105,8 +141,12 @@ void moveOrAlias(Session &session, const Request &request, bool alias)
 		return;
 	}
 	Share &share = session.hub().share();
-	const ErrorCode code = alias ? share.createAliases(r->destination, r->parent, r->names)
-	                             : share.move(r->destination, r->parent, r->names);
+	ErrorCode code = allowed(session, r->parent, alias ? right::kAliasOut : right::kMoveOut);
+	if (code.ok())
+		code = allowed(session, r->destination, alias ? right::kAliasIn : right::kMoveIn);
+	if (code.ok())
+		code = alias ? share.createAliases(r->destination, r->parent, r->names)
+		             : share.move(r->destination, r->parent, r->names);
 	answer(session, request, code,
 	       (alias ? "made aliases of " : "moved ") + counted(r->names, r->parent) + " to " +
 	           shown(r->destination));
@@ -123,8 +163,10 @@ void moveToTrash(Session &session, const Request &request)
 		session.refuse(request, files::kBadPath);
 		return;
 	}
-	answer(session, request, session.hub().share().moveToTrash(r->parent, r->names),
-	       "put " + counted(r->names, r->parent) + " in the trash");
+	ErrorCode code = allowed(session, r->parent, right::kDeleteItems);
+	if (code.ok())
+		code = session.hub().share().moveToTrash(r->parent, r->names);
+	answer(session, request, code, "put " + counted(r->names, r->parent) + " in the trash");
 }
 
 void rename(Session &session, const Request &request)
@@ -138,7 +180,10 @@ void rename(Session &session, const Request &request)
 		session.refuse(request, files::kBadPath);
 		return;
 	}
-	answer(session, request, session.hub().share().rename(r->path, r->newName),
+	ErrorCode code = allowed(session, parentOf(r->path), right::kRenameItems);
+	if (code.ok())
+		code = session.hub().share().rename(r->path, r->newName);
+	answer(session, request, code,
 	       "renamed " + shown(r->path) + " to " + logSafe(r->newName, kLoggedPathMax));
 }
 

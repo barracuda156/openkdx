@@ -1,5 +1,6 @@
 #include "server/share.hpp"
 
+#include "server/accounts.hpp"
 #include "sha1.hpp"
 
 #include <algorithm>
@@ -15,6 +16,9 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <sys/attr.h>
+#endif
 
 namespace kdx {
 namespace srv {
@@ -76,6 +80,35 @@ bool resolved(const std::string &path, std::string &real)
 		return false;
 	real = buf;
 	return true;
+}
+
+// The name of the item at path as its volume has it. HFS+ also opens an item
+// under names that differ in case or in characters it ignores.
+std::string nameOnDisk(const std::string &path, const std::string &given)
+{
+#ifdef __APPLE__
+	struct Answer {
+		u_int32_t length;
+		attrreference_t name;
+		char text[4 * 255 + 4];
+	} answer;
+	struct attrlist wanted;
+	std::memset(&wanted, 0, sizeof wanted);
+	std::memset(&answer, 0, sizeof answer);
+	wanted.bitmapcount = ATTR_BIT_MAP_COUNT;
+	wanted.commonattr = ATTR_CMN_NAME;
+	if (::getattrlist(path.c_str(), &wanted, &answer, sizeof answer, FSOPT_NOFOLLOW) == 0 &&
+	    answer.name.attr_length > 1) {
+		const char *const text =
+		    reinterpret_cast<const char *>(&answer.name) + answer.name.attr_dataoffset;
+		const char *const end = reinterpret_cast<const char *>(&answer) + sizeof answer;
+		if (text >= answer.text && text < end && *text != '\0')
+			return std::string(text, std::find(text, end, '\0'));
+	}
+#else
+	(void)path;
+#endif
+	return given;
 }
 
 ErrorCode fromErrno(int e, ErrorCode missing)
@@ -210,6 +243,47 @@ class Places {
 public:
 	Places(const std::string &root, bool follow) : root_(root), follow_(follow) {}
 
+	// A resolved path with each name below the root as the volume has it.
+	std::string onDisk(const std::string &real) const
+	{
+		if (real == root_ || !under(real, root_))
+			return real;
+		std::string out = root_;
+		for (std::size_t at = root_ == "/" ? 1 : root_.size() + 1; at <= real.size();) {
+			const std::size_t slash = std::min(real.find('/', at), real.size());
+			const std::string name = real.substr(at, slash - at);
+			out = joined(out, nameOnDisk(joined(out, name), name));
+			at = slash + 1;
+		}
+		return out;
+	}
+
+	const FolderRule &ruleAt(const std::string &real) const
+	{
+		if (!under(real, root_))
+			return kDefaultRule;
+		const std::size_t top = root_ == "/" ? 0 : root_.size();
+		for (std::string at = real; at.size() > top;) {
+			const std::size_t slash = at.rfind('/');
+			if (const FolderRule *rule = ruleNamed(at.substr(slash + 1)))
+				return *rule;
+			at.resize(slash);
+		}
+		return kDefaultRule;
+	}
+
+	// The entry of a folder that name opens; false when there is none that shows.
+	bool entry(const std::string &dir, const std::string &name, std::string &out,
+	           struct stat &st) const
+	{
+		out = joined(dir, name);
+		if (::lstat(out.c_str(), &st) != 0)
+			return false;
+		const std::string real = nameOnDisk(out, name);
+		out = joined(dir, real);
+		return real[0] != '.';
+	}
+
 	// Inside the root and hidden nowhere below it, or outside when that is allowed.
 	bool reachable(const std::string &real) const
 	{
@@ -241,8 +315,10 @@ public:
 		for (const std::string &name : path)
 			built = joined(built, name);
 		struct stat st;
-		if (!resolved(built, real) || !reachable(real) || ::stat(real.c_str(), &st) != 0 ||
-		    !S_ISDIR(st.st_mode))
+		if (!resolved(built, real))
+			return missing;
+		real = onDisk(real);
+		if (!reachable(real) || ::stat(real.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
 			return missing;
 		return err::kOk;
 	}
@@ -255,8 +331,10 @@ public:
 			return false;
 		out.alias = S_ISLNK(out.own.st_mode);
 		if (out.alias) {
-			if (!resolved(entry, out.target) || !reachable(out.target) ||
-			    ::stat(out.target.c_str(), &out.st) != 0)
+			if (!resolved(entry, out.target))
+				return false;
+			out.target = onDisk(out.target);
+			if (!reachable(out.target) || ::stat(out.target.c_str(), &out.st) != 0)
 				return false;
 		} else {
 			out.target = entry;
@@ -282,7 +360,9 @@ public:
 		const ErrorCode code = folder(Names(path.begin(), path.end() - 1), parent, missing);
 		if (!code.ok())
 			return code;
-		return describe(joined(parent, path.back()), out) ? err::kOk : missing;
+		std::string at;
+		struct stat st;
+		return entry(parent, path.back(), at, st) && describe(at, out) ? err::kOk : missing;
 	}
 
 private:
@@ -299,8 +379,11 @@ FileItem listed(const std::string &name, const Located &at)
 	if (S_ISDIR(at.st.st_mode)) {
 		item.size = files::kFolderSize;
 		item.kindWord = at.alias ? files::kKindFolderAlias : files::kKindFolder;
+		const FolderRule *const named = ruleNamed(baseName(at.target));
+		const FolderRule &rule = named ? *named : kDefaultRule;
 		item.folderWord = files::kListFolderWord;
-		item.subtype = files::kFolderSubtype;
+		item.subtype = rule.subtype;
+		item.id = rule.iconId;
 	} else {
 		const files::FileType type = files::typeOfName(baseName(at.target));
 		item.size = static_cast<std::uint64_t>(at.st.st_size);
@@ -455,6 +538,18 @@ std::string partialName(const std::string &name)
 
 } // namespace files
 
+const FolderRule *ruleNamed(const std::string &folderName)
+{
+	const std::size_t open = folderName.rfind('[');
+	if (open == std::string::npos || folderName.back() != ']')
+		return nullptr;
+	const std::string tag = folded(folderName.substr(open + 1, folderName.size() - open - 2));
+	for (const FolderRule *rule : {&kUploadsRule, &kDropBoxRule})
+		if (tag == folded(rule->tag))
+			return rule;
+	return nullptr;
+}
+
 Share::Share(const std::string &root, bool followOutsideLinks)
     : given_(root), followOutside_(followOutsideLinks)
 {
@@ -546,8 +641,6 @@ ErrorCode Share::beginUpload(const Names &folder, const std::string &name, std::
 	if (::lstat(target.c_str(), &st) == 0 && (!replace || !S_ISREG(st.st_mode)))
 		return err::kTaken;
 	const std::string partial = joined(dir, files::partialName(name));
-	if (writing(partial) != writing_.end())
-		return err::kTaken;
 
 	int flags = O_WRONLY | O_CREAT | O_NONBLOCK;
 #ifdef O_NOFOLLOW
@@ -558,6 +651,14 @@ ErrorCode Share::beginUpload(const Names &folder, const std::string &name, std::
 		return err::kDenied;
 	std::uint64_t held = 0;
 	bool ok = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+	// Compared by the file: two spellings of a name can open the same one.
+	if (ok && std::any_of(writing_.begin(), writing_.end(), [&](const Writing &w) {
+		    return w.device == static_cast<std::uint64_t>(st.st_dev) &&
+		           w.inode == static_cast<std::uint64_t>(st.st_ino);
+	    })) {
+		::close(fd);
+		return err::kTaken;
+	}
 	if (ok) {
 		held = static_cast<std::uint64_t>(st.st_size);
 		if (held > size) {
@@ -572,7 +673,8 @@ ErrorCode Share::beginUpload(const Names &folder, const std::string &name, std::
 		return err::kDenied;
 	}
 	settle(fd);
-	writing_.push_back({partial, target, size, replace});
+	writing_.push_back({partial, target, size, replace, static_cast<std::uint64_t>(st.st_dev),
+	                    static_cast<std::uint64_t>(st.st_ino)});
 	out.fd = fd;
 	out.held = held;
 	out.partial = partial;
@@ -606,6 +708,45 @@ void Share::abandonUpload(const UploadFile &file)
 	const auto it = writing(file.partial);
 	if (it != writing_.end())
 		writing_.erase(it);
+}
+
+ErrorCode Share::rightsIn(const Names &folder, std::uint8_t classId, Rights &out) const
+{
+	out = 0;
+	if (!open_)
+		return err::kDenied;
+	const ErrorCode checked = checkPath(folder, err::kNoFolder);
+	if (!checked.ok())
+		return checked;
+	if (classId == acct::kAdministratorClass) {
+		out = right::kAll;
+		return err::kOk;
+	}
+	const Places places(root_, followOutside_);
+	std::string real = root_;
+	for (std::size_t depth = folder.size(); depth > 0; depth--) {
+		const Names upper(folder.begin(), folder.begin() + static_cast<std::ptrdiff_t>(depth));
+		if (places.folder(upper, real, err::kNoFolder).ok())
+			break;
+		real = root_;
+	}
+	out = places.ruleAt(real).rights;
+	return err::kOk;
+}
+
+ErrorCode Share::rightsOver(const Names &item, std::uint8_t classId, Rights &out) const
+{
+	const ErrorCode code =
+	    rightsIn(item.empty() ? item : Names(item.begin(), item.end() - 1), classId, out);
+	if (!code.ok() || classId == acct::kAdministratorClass)
+		return code;
+	const Places places(root_, followOutside_);
+	Located at;
+	if (places.item(item, at, err::kNoItem).ok() && at.alias) {
+		const std::size_t slash = at.target.rfind('/');
+		out &= places.ruleAt(at.target.substr(0, slash)).rights;
+	}
+	return err::kOk;
 }
 
 ErrorCode Share::list(const Names &folder, std::vector<FileItem> &out)
@@ -676,11 +817,12 @@ ErrorCode Share::createAliases(const Names &destination, const Names &parent, co
 	std::vector<std::pair<std::string, std::string>> links;
 	for (const std::string &name : names) {
 		Located at;
-		std::string target;
-		if (!places.describe(joined(from, name), at) || !resolved(at.entry, target))
+		std::string entry, target;
+		struct stat st;
+		if (!places.entry(from, name, entry, st) || !places.describe(entry, at) ||
+		    !resolved(at.entry, target))
 			return err::kNoItem;
 		const std::string spot = joined(to, name);
-		struct stat st;
 		if (::lstat(spot.c_str(), &st) == 0)
 			return err::kTaken;
 		links.emplace_back(target, spot);
@@ -698,16 +840,17 @@ ErrorCode Share::moveToTrash(const Names &parent, const Names &names)
 	ErrorCode code = checkNames(names);
 	if (!code.ok())
 		return code;
+	const Places places(root_, followOutside_);
 	std::string dir;
-	code = Places(root_, followOutside_).folder(parent, dir, err::kNoFolder);
+	code = places.folder(parent, dir, err::kNoFolder);
 	if (!code.ok())
 		return code;
 
 	std::vector<std::string> entries;
 	struct stat st;
 	for (const std::string &name : names) {
-		const std::string entry = joined(dir, name);
-		if (::lstat(entry.c_str(), &st) != 0)
+		std::string entry;
+		if (!places.entry(dir, name, entry, st))
 			return err::kNoItem;
 		if (busy(entry))
 			return err::kDenied;
@@ -745,15 +888,16 @@ ErrorCode Share::move(const Names &destination, const Names &parent, const Names
 
 	std::vector<std::pair<std::string, std::string>> moves;
 	for (const std::string &name : names) {
-		const std::string entry = joined(from, name);
 		const std::string spot = joined(to, name);
+		std::string entry;
 		struct stat st;
-		if (::lstat(entry.c_str(), &st) != 0)
+		if (!places.entry(from, name, entry, st))
 			return err::kNoItem;
 		if (S_ISDIR(st.st_mode)) {
 			std::string real;
 			if (!resolved(entry, real))
 				return err::kNoItem;
+			real = places.onDisk(real);
 			if (to == real || under(to, real))
 				return err::kInvalid;
 		}
@@ -780,14 +924,14 @@ ErrorCode Share::rename(const Names &path, const std::string &newName)
 		return code;
 	if (files::judgeName(newName) != NameKind::Good)
 		return files::kBadPath;
+	const Places places(root_, followOutside_);
 	std::string dir;
-	code = Places(root_, followOutside_).folder(Names(path.begin(), path.end() - 1), dir,
-	                                            err::kNoItem);
+	code = places.folder(Names(path.begin(), path.end() - 1), dir, err::kNoItem);
 	if (!code.ok())
 		return code;
-	const std::string entry = joined(dir, path.back());
+	std::string entry;
 	struct stat own, there;
-	if (::lstat(entry.c_str(), &own) != 0)
+	if (!places.entry(dir, path.back(), entry, own))
 		return err::kNoItem;
 	if (newName == path.back())
 		return err::kOk;

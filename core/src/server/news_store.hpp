@@ -6,7 +6,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -38,8 +37,6 @@ public:
 	static constexpr std::uint16_t kArchiveDefaultKb = 50;
 	static constexpr std::uint16_t kArchiveMaxKb = 1024;
 	static constexpr std::uint32_t kFirstMessage = 2;
-	static constexpr std::uint8_t kAdminClass = 0;
-	static constexpr std::uint8_t kGuestClass = 2;
 
 	struct Group {
 		std::uint32_t id = 0;
@@ -77,12 +74,6 @@ public:
 	ErrorCode post(std::uint32_t group, proto::NewsMessage &message, std::string &error);
 	ErrorCode deleteMessage(std::uint32_t group, std::uint32_t id, std::string &error);
 
-	// Which account class a session is in, for the groups' masks. Without
-	// this, or when it answers nothing, the masks are not applied.
-	using ClassOf = std::function<std::optional<std::uint8_t>(const Session &)>;
-	void setClassOf(ClassOf classOf) { classOf_ = std::move(classOf); }
-	std::optional<std::uint8_t> classOf(const Session &session) const;
-
 private:
 	std::string groupsFile() const;
 	std::string messagesFile(std::uint32_t group) const;
@@ -98,7 +89,6 @@ private:
 	std::uint32_t nextGroup_ = 2; // 0 once every id is spent
 	bool loaded_ = false;
 	bool readable_ = true;
-	ClassOf classOf_;
 };
 
 namespace priv {

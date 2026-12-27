@@ -50,12 +50,8 @@ public:
 		bool mayEnter(std::uint32_t session) const;
 	};
 
-	// The account class of a session, which the rooms' masks name; nothing
-	// when it is not known. Until one is set no class is known, and only a
-	// mask that admits every class lets anybody through.
-	using ClassOf = std::function<std::optional<std::uint8_t>(const Session &)>;
-	void setClassOf(ClassOf classOf);
-	// A protected account passes every mask.
+	// The masks name account classes. An administrator and a protected
+	// account pass every one.
 	bool allows(const Session &session, const Room &room, Mask which) const;
 
 	// The pointer is good until that room is removed.
@@ -82,7 +78,6 @@ private:
 	std::vector<std::unique_ptr<Room>> rooms_;
 	std::uint32_t privateSerial_ = 0;
 	std::uint32_t random_ = 0;
-	ClassOf classOf_;
 };
 
 namespace priv {

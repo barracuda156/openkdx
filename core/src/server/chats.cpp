@@ -1,5 +1,6 @@
 #include "server/chats.hpp"
 
+#include "server/accounts.hpp"
 #include "server/chat_wire.hpp"
 
 #include <algorithm>
@@ -97,20 +98,14 @@ void Chats::userLeft(Session &session)
 		remove(chatId);
 }
 
-void Chats::setClassOf(ClassOf classOf)
-{
-	classOf_ = std::move(classOf);
-}
-
 bool Chats::allows(const Session &session, const Room &room, Mask which) const
 {
 	const std::uint32_t mask = which == Mask::Join   ? room.joinMask
 	                           : which == Mask::Send ? room.sendMask
 	                                                 : room.topicMask;
-	if (mask == kEveryClass || session.may(priv::kProtectedAccount))
-		return true;
-	const std::optional<std::uint8_t> cls = classOf_ ? classOf_(session) : std::nullopt;
-	return cls && chat::classAllowed(mask, *cls);
+	const std::uint8_t classId = session.account().classId;
+	return classId == acct::kAdministratorClass || session.may(priv::kProtectedAccount) ||
+	       chat::classAllowed(mask, classId);
 }
 
 Chats::Room *Chats::find(std::uint32_t id)

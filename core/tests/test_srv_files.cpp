@@ -828,6 +828,7 @@ void handlers()
 	hub.shareStore = &share;
 	FakeSession &guest = hub.login("guest");
 	FakeSession &admin = hub.login("admin");
+	admin.info.classId = 0;
 
 	for (std::uint32_t type : {404u, 406u, 408u, 410u, 412u, 413u, 415u, 416u, 418u, 420u, 422u,
 	                           423u, 399u, 424u})
@@ -926,6 +927,101 @@ void handlers()
 	CHECK(guest.sent.empty() && lister.sent.empty());
 }
 
+// What the tags in folder names let a class do that is not the administrators'.
+void folderRules()
+{
+	CHECK(!srv::ruleNamed("Docs") && !srv::ruleNamed("") && !srv::ruleNamed("[UL] x"));
+	CHECK(!srv::ruleNamed("UL]") && !srv::ruleNamed("[XX]") && !srv::ruleNamed("[]"));
+	CHECK(srv::ruleNamed("Up [UL]") == &srv::kUploadsRule);
+	CHECK(srv::ruleNamed("Box [a] [db]") == &srv::kDropBoxRule);
+
+	removeAll(at("rules"));
+	const char *const folders[] = {"", "/Up [UL]", "/Up [UL]/deep", "/Box [DB]", "/Box [DB]/sub",
+	                               "/Box [DB]/open [UL]", "/Docs"};
+	for (const char *f : folders)
+		CHECK(::mkdir((at("rules") + f).c_str(), 0755) == 0);
+	writeFile(at("rules/plain.txt"), "plain");
+	writeFile(at("rules/Up [UL]/old.txt"), "old");
+	writeFile(at("rules/Box [DB]/secret.txt"), "secret");
+	CHECK(::symlink("Box [DB]", at("rules/mailbox").c_str()) == 0);
+	CHECK(::symlink("Box [DB]/secret.txt", at("rules/peek.txt").c_str()) == 0);
+
+	std::string error;
+	Share share(at("rules"), false);
+	CHECK(share.open(error));
+	FakeHub hub;
+	hub.shareStore = &share;
+	FakeSession &user = hub.login("user");
+	FakeSession &admin = hub.login("admin");
+	user.info.classId = 1;
+	admin.info.classId = 0;
+	user.allowAll();
+	admin.allowAll();
+
+	const auto may = [&](const Names &folder, srv::Rights right) {
+		srv::Rights have = 0;
+		CHECK(share.rightsIn(folder, 1, have).ok());
+		return (have & right) != 0;
+	};
+	namespace right = srv::right;
+	CHECK(may({}, right::kReadFiles) && !may({}, right::kCreateFiles));
+	CHECK(may({"Docs"}, right::kAliasOut) && !may({"Docs"}, right::kAliasIn));
+	CHECK(may({"Up [UL]", "deep"}, right::kCreateFiles));
+	CHECK(!may({"Up [UL]", "deep"}, right::kDeleteItems));
+	CHECK(!may({"Up [UL]"}, right::kModifyContents));
+	CHECK(may({"Box [DB]"}, right::kCreateFiles) && !may({"Box [DB]"}, right::kReadFiles));
+	CHECK(!may({"mailbox"}, right::kSeeContent) && !may({"mailbox", "sub"}, right::kSeeContent));
+	CHECK(may({"Box [DB]", "open [UL]"}, right::kReadFiles));
+	CHECK(!may({"Box [DB]", "none"}, right::kReadFiles) && may({"none"}, right::kReadFiles));
+	srv::Rights have = 0;
+	CHECK(share.rightsOver({"plain.txt"}, 1, have).ok() && (have & right::kReadFiles));
+	CHECK(share.rightsOver({"peek.txt"}, 1, have).ok() && !(have & right::kReadFiles));
+	CHECK(share.rightsOver({"mailbox", "secret.txt"}, 1, have).ok() && !(have & right::kReadFiles));
+	CHECK(share.rightsOver({"peek.txt"}, 0, have).ok() && have == right::kAll);
+	CHECK(same(share.rightsIn({".."}, 1, have), files::kBadPath) && have == 0);
+
+	FileList list = listOf(user, {});
+	CHECK(named(list, "Up [UL]")->subtype == 5 && named(list, "Up [UL]")->id == 0x2b);
+	CHECK(named(list, "Box [DB]")->subtype == 4 && named(list, "Box [DB]")->id == 0x2c);
+	CHECK(named(list, "Docs")->subtype == 3 && named(list, "Docs")->id == 0);
+
+	// A drop box lists as empty, and what is in it cannot be told from what is not.
+	for (const char *box : {"Box [DB]", "mailbox"}) {
+		const Sent x = one(user, op::kGetFileList, *buildGetFileList({box}));
+		CHECK(x.kind == Sent::Reply && x.payload.empty());
+		for (const char *name : {"sub", "none", "secret.txt"}) {
+			CHECK(refused(one(user, op::kGetFileList, *buildGetFileList({box, name})),
+			              err::kDenied));
+			CHECK(refused(one(user, op::kGetFileInfo, *buildPath({box, name})), err::kDenied));
+		}
+	}
+	CHECK(listOf(admin, {"Box [DB]"}).items.size() == 3);
+	Sent x = one(user, op::kGetFileInfo, *buildPath({"Box [DB]"}));
+	CHECK(parseFileInfo(x.payload)->folderWord == 0);
+	x = one(admin, op::kGetFileInfo, *buildPath({"Box [DB]"}));
+	CHECK(parseFileInfo(x.payload)->folderWord == 3);
+
+	CHECK(refused(one(user, op::kCreateFolder, *buildCreateFolder({}, "new")), err::kDenied));
+	CHECK(refused(one(user, op::kCreateFolder, *buildCreateFolder({"Docs"}, "new")), err::kDenied));
+	CHECK(one(user, op::kCreateFolder, *buildCreateFolder({"Up [UL]"}, "new")).kind == Sent::Done);
+	CHECK(one(user, op::kCreateFolder, *buildCreateFolder({"Box [DB]"}, "new")).kind == Sent::Done);
+	CHECK(refused(one(user, op::kCreateAlias, *buildMove({"Docs"}, {}, {"plain.txt"})),
+	              err::kDenied));
+	CHECK(refused(one(user, op::kCreateAlias, *buildMove({"Up [UL]"}, {"Box [DB]"}, {"secret.txt"})),
+	              err::kDenied));
+	CHECK(one(user, op::kCreateAlias, *buildMove({"Up [UL]"}, {}, {"plain.txt"})).kind == Sent::Done);
+	CHECK(refused(one(user, op::kMove, *buildMove({"Up [UL]"}, {}, {"plain.txt"})), err::kDenied));
+	CHECK(refused(one(user, op::kMove, *buildMove({"Docs"}, {"Up [UL]"}, {"old.txt"})), err::kDenied));
+	CHECK(refused(one(user, op::kMoveToTrash, *buildMoveToTrash({"Up [UL]"}, {"old.txt"})),
+	              err::kDenied));
+	CHECK(refused(one(user, op::kSetFileInfo, *buildRename({"Box [DB]"}, "Box")), err::kDenied));
+	CHECK(refused(one(user, op::kSetFileInfo, *buildRename({"Up [UL]", "old.txt"}, "x")),
+	              err::kDenied));
+	CHECK(one(admin, op::kMove, *buildMove({"Docs"}, {"Up [UL]"}, {"old.txt"})).kind == Sent::Done);
+	CHECK(one(admin, op::kSetFileInfo, *buildRename({"Box [DB]"}, "Box")).kind == Sent::Done);
+	CHECK(listOf(user, {"Box"}).items.size() == 4);
+}
+
 } // namespace
 
 int main()
@@ -946,6 +1042,7 @@ int main()
 	writesOnDisk();
 	uploads();
 	handlers();
+	folderRules();
 
 	removeAll(scratch);
 	CHECK(!exists(scratch));

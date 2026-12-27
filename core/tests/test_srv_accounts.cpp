@@ -1304,6 +1304,47 @@ void testFile()
 	checkSame(w.accounts, repaired);
 }
 
+// The operator's tool and the server hold the same file.
+void testShared()
+{
+	World w("shared");
+	std::string error;
+	CHECK(w.accounts.refresh(error) == Accounts::Refresh::Same);
+	CHECK(w.accounts.add("first", "First", "one", 1, error));
+	Accounts tool(w.file);
+	CHECK(tool.load(error));
+	CHECK(tool.add("second", "Second", "two", 1, error));
+	const std::uint32_t before = w.accounts.generation();
+	CHECK(!w.accounts.find("second"));
+	CHECK(w.accounts.refresh(error) == Accounts::Refresh::Read);
+	CHECK(w.accounts.generation() == before + 1 && w.accounts.find("second"));
+	CHECK(w.accounts.refresh(error) == Accounts::Refresh::Same);
+
+	// A change made without looking first keeps the other's.
+	CHECK(w.accounts.add("third", "Third", "three", 1, error));
+	CHECK(tool.setPassword("first", "uno", error));
+	CHECK(tool.find("third") && tool.find("first")->key == masterKey("uno"));
+	CHECK(w.accounts.noteLogin("second", 12345, error));
+	CHECK(w.accounts.find("first")->key == masterKey("uno"));
+
+	// A file spoilt by hand is neither taken up nor written over.
+	const std::string good = readFile(w.file);
+	writeFile(w.file, good + "nonsense\n");
+	CHECK(w.accounts.refresh(error) == Accounts::Refresh::Failed && !error.empty());
+	CHECK(w.accounts.find("third"));
+	CHECK(!w.accounts.add("fourth", "", "four", 1, error));
+	CHECK(!w.accounts.noteLogin("third", 1, error));
+	CHECK(readFile(w.file) == good + "nonsense\n");
+	writeFile(w.file, good);
+	CHECK(w.accounts.add("fourth", "", "four", 1, error));
+
+	// One that is gone is not a fresh server.
+	CHECK(::unlink(w.file.c_str()) == 0);
+	CHECK(w.accounts.refresh(error) == Accounts::Refresh::Same && w.accounts.find("third"));
+	CHECK(w.accounts.remove("fourth", error));
+	CHECK(readFile(w.file).find("login=third\n") != std::string::npos);
+}
+
 void testUnwritable()
 {
 	World w("unwritable");
@@ -1524,6 +1565,7 @@ int main()
 	testNotifications();
 	testOperator();
 	testFile();
+	testShared();
 	testUnwritable();
 	testCap();
 	testPlaceholders();

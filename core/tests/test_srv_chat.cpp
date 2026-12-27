@@ -644,7 +644,7 @@ void masks()
 	owner.allow(priv::kProtectedAccount);
 	op1.allow(priv::kCreateModifyChats);
 
-	at("no class known: only the protected account passes a narrow mask");
+	at("guests: only the protected account passes a narrow mask");
 	CHECK(ask(boss, op::kJoinChat, proto::buildJoinChat(kAdminLounge)));
 	CHECK(refusedWith(boss, err::kDenied));
 	CHECK(!listed(listOf(boss), kAdminLounge));
@@ -652,14 +652,8 @@ void masks()
 	CHECK(ask(owner, op::kJoinChat, proto::buildJoinChat(kAdminLounge)));
 	CHECK(owner.take().at(0).type == op::kChatWindowInfo);
 
-	at("classes known");
-	w.chats.setClassOf([&](const srv::Session &s) -> std::optional<std::uint8_t> {
-		if (&s == &boss)
-			return 0;
-		if (&s == &guest || &s == &op1)
-			return 2;
-		return std::nullopt;
-	});
+	at("an administrator passes too");
+	boss.info.classId = 0;
 	CHECK(listed(listOf(boss), kAdminLounge));
 	CHECK(!listed(listOf(guest), kAdminLounge));
 	CHECK(ask(boss, op::kJoinChat, proto::buildJoinChat(kAdminLounge)));
@@ -674,6 +668,8 @@ void masks()
 	CHECK(refusedWith(op1, err::kDenied));
 
 	at("send and topic masks");
+	FakeSession &user = w.user("user");
+	user.info.classId = 1;
 	CHECK(ask(op1, op::kCreateChat,
 	          record(0, "Quiet", "", Chats::kEveryClass, Chats::kClassZero, 0x20000000)));
 	op1.take();
@@ -695,7 +691,11 @@ void masks()
 	CHECK(count(guest.take(), Sent::Push, op::kChatText) == 1);
 	boss.take();
 	CHECK(ask(boss, op::kSetChatTopic, setTopic(id, "class zero")));
-	CHECK(refusedWith(boss, err::kDenied));
+	CHECK(count(boss.take(), Sent::Push, op::kChatTopicChanged) == 1);
+	CHECK(ask(user, op::kJoinChat, proto::buildJoinChat(id)));
+	user.take();
+	CHECK(ask(user, op::kSetChatTopic, setTopic(id, "class one")));
+	CHECK(refusedWith(user, err::kDenied));
 
 	at("the masks bit by bit");
 	CHECK(srv::chat::classAllowed(0x80000000, 0));
@@ -823,7 +823,8 @@ void disconnects()
 	CHECK(onlyDone(owner));
 	CHECK(quiet(shield));
 	CHECK(shield.closed);
-	CHECK(w.hub.lines.back().find("ban of 60 s") != std::string::npos);
+	CHECK(w.hub.bans.size() == 1 && w.hub.bans[0].first == shield.addr &&
+	      w.hub.bans[0].second == 60);
 
 	at("oneself, and nobody");
 	CHECK(ask(boss, op::kDisconnectUser, disconnect(boss.id(), "")));
@@ -844,6 +845,7 @@ void userInfo()
 	FakeSession &a = w.user("alice");
 	FakeSession &b = w.user("bob");
 	b.record.name = "Bobby";
+	b.info = {1, "User", "Robert"};
 	b.addr = "192.0.2.7";
 	b.portNumber = 50123;
 	b.connected = 1700000100;
@@ -855,15 +857,15 @@ void userInfo()
 	CHECK(sent.size() == 1 && sent[0].kind == Sent::Reply && sent[0].type == op::kUserInfo);
 	const Bytes &p = sent[0].payload;
 	const std::string address = "192.0.2.7:50123";
-	const std::size_t total = 0x44 + address.size() + 5 + 3;
+	const std::size_t total = 0x44 + address.size() + 5 + 6 + 3 + 4;
 	CHECK(p.size() == round4(total));
 	CHECK(loadBe32(&p[0]) == b.id());
 	CHECK(loadBe64(&p[0x08]) == unixSecondsToKdx(1700000100));
 	CHECK(loadBe64(&p[0x10]) == unixSecondsToKdx(1700000100));
 	CHECK(loadBe64(&p[0x18]) == unixSecondsToKdx(1700000200));
-	CHECK(p[0x3b] == address.size() && p[0x3d] == 5 && p[0x3f] == 0 && p[0x40] == 3 &&
-	      p[0x41] == 0);
-	CHECK(str(&p[0x44], total - 0x44) == address + "Bobbybob");
+	CHECK(p[0x3b] == address.size() && p[0x3d] == 5 && p[0x3f] == 6 && p[0x40] == 3 &&
+	      p[0x41] == 4);
+	CHECK(str(&p[0x44], total - 0x44) == address + "BobbyRobertbobUser");
 	for (std::size_t i = total; i < p.size(); i++)
 		CHECK(p[i] == 0);
 

@@ -52,6 +52,13 @@ constexpr ErrorCode kNoFile{3, 103};
 constexpr ErrorCode kNoFolder{3, 104};
 } // namespace err
 
+// The account behind a session.
+struct AccountInfo {
+	std::uint8_t classId = 0;
+	std::string className;
+	std::string realName;
+};
+
 // The payload of a type 1 frame: eight bytes for 0/0, twenty-four otherwise.
 Bytes buildError(ErrorCode code, std::uint32_t opcode);
 
@@ -63,6 +70,7 @@ public:
 	virtual std::uint32_t id() const = 0;
 	// The account's login name.
 	virtual const std::string &login() const = 0;
+	virtual const AccountInfo &account() const = 0;
 	// As the user list shows this user. The id is id().
 	virtual const proto::UserRecord &user() const = 0;
 	// The caller's IP address as text, and its port.
@@ -119,6 +127,9 @@ public:
 	virtual void accountsChanged() = 0;
 	// Tells everybody that this user's record changed, with a 102.
 	virtual void announceUser(Session &session) = 0;
+	// Turns callers from this address away for so long. False: the address is
+	// this machine's own, which is never banned.
+	virtual bool ban(const std::string &address, std::uint32_t seconds) = 0;
 
 	// One line for the operator. Text that came off the network goes
 	// through logSafe() first.

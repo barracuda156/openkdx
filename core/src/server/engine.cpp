@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <map>
 
 #include <arpa/inet.h>
@@ -54,6 +55,7 @@ constexpr auto kHandshakeTime = std::chrono::seconds(30);
 constexpr auto kStallTime = std::chrono::seconds(120);
 constexpr auto kLingerTime = std::chrono::seconds(5);
 constexpr auto kTick = std::chrono::seconds(1);
+constexpr std::size_t kMaxBans = 1000;
 
 // Requests a login may send in a burst, and how fast the allowance refills.
 constexpr int kBudgetMax = 80;
@@ -222,11 +224,11 @@ private:
 
 class SessionRole final : public Role, public Session {
 public:
-	SessionRole(Engine &engine, Conn &conn, std::uint32_t id, const Account &account,
-	            const PrivBits &privileges);
+	SessionRole(Engine &engine, Conn &conn, std::uint32_t id, const Account &account);
 
 	const MasterKey &transferKey() const { return transferKey_; }
-	void setPrivileges(const PrivBits &bits) { privileges_ = bits; }
+	// The account or its class may have changed.
+	void adopt(const Account &account);
 	bool leaving() const { return !conn_.live(); }
 	bool loggedOut() const { return loggedOut_; }
 	void setLoggedOut() { loggedOut_ = true; }
@@ -243,6 +245,7 @@ public:
 	// Session
 	std::uint32_t id() const override { return user_.id; }
 	const std::string &login() const override { return login_; }
+	const AccountInfo &account() const override { return account_; }
 	const proto::UserRecord &user() const override { return user_; }
 	const std::string &address() const override { return conn_.address(); }
 	std::uint16_t port() const override { return conn_.port(); }
@@ -258,15 +261,16 @@ public:
 	Hub &hub() override;
 
 private:
+	std::string accountName() const;
 	void dispatch();
 	void onIdentity(const Request &r);
 
 	Engine &engine_;
 	Conn &conn_;
 	std::string login_;
-	std::string accountName_;
+	AccountInfo account_;
 	proto::UserRecord user_;
-	PrivBits privileges_;
+	PrivBits privileges_{};
 	MasterKey transferKey_{};
 	std::int64_t connectedAt_;
 	std::int64_t lastActive_;
@@ -357,6 +361,7 @@ public:
 	void broadcast(std::uint32_t type, const Bytes &payload, const Session *except) override;
 	void accountsChanged() override;
 	void announceUser(Session &session) override;
+	bool ban(const std::string &address, std::uint32_t seconds) override;
 	void log(const std::string &line) override
 	{
 		if (log_)
@@ -377,6 +382,8 @@ private:
 	void sweep();
 	void logout(SessionRole &session);
 	unsigned transfersOf(std::uint32_t owner) const;
+	void refreshAccounts();
+	bool banned(const std::string &address) const;
 
 	ServerConfig config_;
 	std::function<void(const std::string &)> log_;
@@ -394,6 +401,10 @@ private:
 	std::map<std::uint32_t, SessionRole *> roster_; // by id, which is by age
 	std::uint32_t nextUserId_ = 1;
 	Clock::time_point lastTick_ = Clock::now();
+	std::map<std::string, Clock::time_point> bans_; // address, and until when
+	Clock::time_point acceptAfter_{}; // the system had no descriptor left for a caller
+	std::uint32_t accountsSeen_ = 0;
+	std::string accountsProblem_;
 	Bytes buffer_;
 };
 
@@ -545,14 +556,13 @@ void Conn::tick(Clock::time_point now)
 
 // SessionRole
 
-SessionRole::SessionRole(Engine &engine, Conn &conn, std::uint32_t id, const Account &account,
-                         const PrivBits &privileges)
-    : engine_(engine), conn_(conn), login_(account.login),
-      accountName_(tidyName(account.realName.empty() ? account.login : account.realName)),
-      privileges_(privileges), connectedAt_(engine.now()), lastActive_(connectedAt_)
+SessionRole::SessionRole(Engine &engine, Conn &conn, std::uint32_t id, const Account &account)
+    : engine_(engine), conn_(conn), login_(account.login), connectedAt_(engine.now()),
+      lastActive_(connectedAt_)
 {
+	adopt(account);
 	user_.id = id;
-	user_.name = accountName_;
+	user_.name = accountName();
 	user_.dccPort = 0;
 	std::copy(account.key.begin(), account.key.begin() + 16, transferKey_.begin());
 	randomBytes(transferKey_.data() + 16, 16);
@@ -561,6 +571,21 @@ SessionRole::SessionRole(Engine &engine, Conn &conn, std::uint32_t id, const Acc
 Hub &SessionRole::hub()
 {
 	return engine_;
+}
+
+void SessionRole::adopt(const Account &account)
+{
+	const Accounts &accounts = engine_.accounts();
+	account_.classId = account.classId;
+	account_.className = accounts.className(account.classId);
+	account_.realName = account.realName;
+	privileges_ = accounts.effective(account);
+}
+
+// What a user is called who may not choose a name.
+std::string SessionRole::accountName() const
+{
+	return tidyName(account_.realName.empty() ? login_ : account_.realName);
 }
 
 void SessionRole::reply(const Request &to, std::uint32_t type, const Bytes &payload)
@@ -695,7 +720,7 @@ void SessionRole::onIdentity(const Request &r)
 		if (!name.empty())
 			user_.name = name;
 	} else {
-		user_.name = accountName_;
+		user_.name = accountName();
 	}
 	user_.foreground = in.foreground;
 	user_.background = in.background;
@@ -790,7 +815,13 @@ void TransferRole::startDownload(const Request &r)
 		return;
 	}
 	DownloadFile file;
-	const ErrorCode code = engine_.share().openDownload(request->path, file);
+	Rights rights = 0;
+	ErrorCode code =
+	    engine_.share().rightsOver(request->path, user->account().classId, rights);
+	if (code.ok() && !(rights & right::kReadFiles))
+		code = err::kDenied;
+	if (code.ok())
+		code = engine_.share().openDownload(request->path, file);
 	if (!code.ok()) {
 		refuse(code, std::string());
 		return;
@@ -859,9 +890,14 @@ void TransferRole::startUpload(const Request &r)
 		refuse(err::kDenied, "a file too large for one frame");
 		return;
 	}
-	const ErrorCode code = engine_.share().beginUpload(request->folder, request->name,
-	                                                   request->size, user->may(priv::kDelete),
-	                                                   upload_);
+	Rights rights = 0;
+	ErrorCode code = engine_.share().rightsIn(request->folder, user->account().classId, rights);
+	if (code.ok() && !(rights & right::kCreateFiles))
+		code = err::kDenied;
+	const bool replace = user->may(priv::kDelete) && (rights & right::kModifyContents);
+	if (code.ok())
+		code = engine_.share().beginUpload(request->folder, request->name, request->size, replace,
+		                                   upload_);
 	if (!code.ok()) {
 		refuse(code, std::string());
 		return;
@@ -1021,7 +1057,7 @@ void Engine::run()
 	while (!stopping_.load()) {
 		fds.clear();
 		fds.push_back({wake_.readFd(), POLLIN, 0});
-		fds.push_back({listen_, POLLIN, 0});
+		fds.push_back({listen_, static_cast<short>(Clock::now() < acceptAfter_ ? 0 : POLLIN), 0});
 		const std::size_t count = conns_.size();
 		for (std::size_t i = 0; i < count; i++) {
 			const Conn &c = *conns_[i];
@@ -1073,8 +1109,13 @@ void Engine::acceptCallers()
 		sockaddr_storage peer{};
 		socklen_t len = sizeof peer;
 		const int fd = accept(listen_, reinterpret_cast<sockaddr *>(&peer), &len);
-		if (fd == -1)
+		if (fd == -1) {
+			if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) {
+				log(std::string("cannot take a caller: ") + std::strerror(errno));
+				acceptAfter_ = Clock::now() + kTick;
+			}
 			return;
+		}
 		char text[INET6_ADDRSTRLEN] = "";
 		std::uint16_t port = 0;
 		if (peer.ss_family == AF_INET) {
@@ -1090,7 +1131,7 @@ void Engine::acceptCallers()
 		const auto same = std::count_if(conns_.begin(), conns_.end(), [&](const auto &c) {
 			return c->address() == address;
 		});
-		if (conns_.size() >= config_.maxConnections ||
+		if (banned(address) || conns_.size() >= config_.maxConnections ||
 		    static_cast<unsigned>(same) >= config_.maxPerAddress) {
 			::close(fd);
 			continue;
@@ -1116,6 +1157,7 @@ std::optional<MasterKey> Engine::keyFor(const hs::Opener &opener)
 	}
 	if (opener.login.size() < hs::kLoginMin || opener.login.size() > hs::kLoginMax)
 		return std::nullopt;
+	refreshAccounts();
 	const Account *const account = accounts_->find(opener.login);
 	if (!account || !has(accounts_->effective(*account), priv::kLogin))
 		return std::nullopt;
@@ -1149,8 +1191,7 @@ void Engine::admit(Conn &conn)
 		conn.drop("its account went away during the login");
 		return;
 	}
-	auto role = std::make_unique<SessionRole>(*this, conn, nextUserId_++, *account,
-	                                          accounts_->effective(*account));
+	auto role = std::make_unique<SessionRole>(*this, conn, nextUserId_++, *account);
 	SessionRole &s = *role;
 	conn.setRole(std::move(role));
 	roster_[s.id()] = &s;
@@ -1168,6 +1209,9 @@ void Engine::admit(Conn &conn)
 	log(conn.address() + " logged in as " + logSafe(s.login()) + " (id " + std::to_string(s.id()) +
 	    ")");
 	chats_->userJoined(s);
+	std::string error;
+	if (!accounts_->noteLogin(s.login(), unixSecondsToKdx(now()), error))
+		log(error);
 }
 
 SessionRole *Engine::find(std::uint32_t id)
@@ -1199,11 +1243,49 @@ void Engine::accountsChanged()
 		if (s.leaving())
 			continue;
 		const Account *const account = accounts_->find(s.login());
-		const PrivBits bits = account ? accounts_->effective(*account) : PrivBits{};
-		if (!account || !has(bits, priv::kLogin))
+		if (account)
+			s.adopt(*account);
+		if (!account || !s.may(priv::kLogin))
 			s.close("its account is gone");
-		else
-			s.setPrivileges(bits);
+	}
+	accountsSeen_ = accounts_->generation();
+}
+
+// Bans live until the server stops. When there are too many the one that would
+// end first goes.
+bool Engine::ban(const std::string &address, std::uint32_t seconds)
+{
+	if (address == "127.0.0.1" || address == "::1" || address == "::ffff:127.0.0.1")
+		return false;
+	if (bans_.size() >= kMaxBans && bans_.find(address) == bans_.end())
+		bans_.erase(std::min_element(
+		    bans_.begin(), bans_.end(),
+		    [](const auto &a, const auto &b) { return a.second < b.second; }));
+	bans_[address] = Clock::now() + std::chrono::seconds(seconds);
+	return true;
+}
+
+bool Engine::banned(const std::string &address) const
+{
+	const auto it = bans_.find(address);
+	return it != bans_.end() && Clock::now() < it->second;
+}
+
+// The accounts file may be changed by the operator while the server runs.
+void Engine::refreshAccounts()
+{
+	std::string error;
+	const Accounts::Refresh found = accounts_->refresh(error);
+	if (found == Accounts::Refresh::Failed) {
+		if (error != accountsProblem_)
+			log(error + "; the accounts stay as they were");
+		accountsProblem_ = error;
+		return;
+	}
+	accountsProblem_.clear();
+	if (accounts_->generation() != accountsSeen_) {
+		log("the accounts file has changed and was read again");
+		accountsChanged();
 	}
 }
 
@@ -1218,6 +1300,12 @@ void Engine::logout(SessionRole &s)
 	roster_.erase(s.id());
 	chats_->userLeft(s);
 	broadcast(op::kUserDeparted, buildDeparted(s.id()), nullptr);
+	// Whom the server itself puts out, it stops serving altogether.
+	if (s.conn().phase() == Conn::Phase::Closing)
+		for (const auto &c : conns_)
+			if (const auto *t = dynamic_cast<const TransferRole *>(c->role()))
+				if (t->owner() == s.id())
+					c->drop("its user was disconnected");
 	const std::string &why = s.conn().reason();
 	log(logSafe(s.user().name) + " (id " + std::to_string(s.id()) + ") left" +
 	    (why.empty() ? std::string() : ": " + why));
@@ -1241,6 +1329,9 @@ void Engine::settle()
 void Engine::tick()
 {
 	const Clock::time_point now = Clock::now();
+	refreshAccounts();
+	for (auto it = bans_.begin(); it != bans_.end();)
+		it = it->second <= now ? bans_.erase(it) : std::next(it);
 	for (const auto &c : conns_)
 		c->tick(now);
 }

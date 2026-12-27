@@ -12,7 +12,6 @@
 #include <cstring>
 #include <dirent.h>
 #include <fstream>
-#include <map>
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
@@ -296,6 +295,7 @@ struct Env {
 	{
 		FakeSession &s = hub.login(login);
 		s.record.name = "Name of " + login;
+		s.info.classId = 0; // whom no mask stops
 		for (const srv::Privilege p : allowed)
 			s.allow(p);
 		return s;
@@ -654,27 +654,21 @@ void testGroups()
 	CHECK(!again.store.group(1) && !again.store.group(stamped));
 }
 
-// The groups' masks, when the session layer tells the store each session's class.
+// The groups' masks.
 
 void testMasks()
 {
 	Env env(folder("masks"));
 	CHECK(env.load());
-	std::map<std::string, std::uint8_t> classes = {
-	    {"admin", 0}, {"user", 1}, {"visitor", 2}, {"other", 3}};
-	env.store.setClassOf([&](const srv::Session &s) -> std::optional<std::uint8_t> {
-		const auto it = classes.find(s.login());
-		if (it == classes.end())
-			return std::nullopt;
-		return it->second;
-	});
 	const std::initializer_list<srv::Privilege> all = {priv::kViewNews, priv::kPostNews,
 	                                                   priv::kDeleteNews,
 	                                                   priv::kCreateModifyNewsgroups};
 	FakeSession &admin = env.user("admin", all);
 	FakeSession &user = env.user("user", {priv::kViewNews, priv::kPostNews});
 	FakeSession &visitor = env.user("visitor", {priv::kViewNews, priv::kPostNews});
-	FakeSession &unknown = env.user("unknown", {priv::kViewNews});
+	FakeSession &second = env.user("second", {priv::kViewNews});
+	user.info.classId = 1;
+	visitor.info.classId = 2;
 
 	// Class 0 and 1 read, class 0 posts, then class 2 posts too.
 	acked(ask(admin, news::op::kCreateNewsgroup,
@@ -686,7 +680,7 @@ void testMasks()
 	Result r = ask(admin, op::kPostNewsMessage, proto::buildPostNews(2, "Staff only", "text"));
 	CHECK(ownNotice(r, op::kNewsMessagePosted).messageId == 2);
 	CHECK(notice(user, op::kNewsMessagePosted).messageId == 2);
-	CHECK(notice(unknown, op::kNewsMessagePosted).messageId == 2);
+	CHECK(notice(second, op::kNewsMessagePosted).messageId == 2);
 	quiet(visitor);
 
 	CHECK(listMessages(user, 2).messages.size() == 1);
@@ -704,14 +698,14 @@ void testMasks()
 	r = ask(visitor, op::kPostNewsMessage, proto::buildPostNews(2, "Drop box", "text"));
 	CHECK(ownNotice(r, op::kNewsMessagePosted).messageId == 3);
 	CHECK(notice(admin, op::kNewsMessagePosted).messageId == 3);
-	CHECK(notice(unknown, op::kNewsMessagePosted).messageId == 3);
+	CHECK(notice(second, op::kNewsMessagePosted).messageId == 3);
 	quiet(user);
 	refused(ask(visitor, op::kDeleteNewsMessage, proto::buildDeleteNewsMessage(2, 3)),
 	        err::kDenied);
 
 	r = ask(admin, op::kDeleteNewsMessage, proto::buildDeleteNewsMessage(2, 3));
 	CHECK(ownNotice(r, op::kNewsMessageDeleted).count == 1);
-	CHECK(notice(unknown, op::kNewsMessageDeleted).messageId == 3);
+	CHECK(notice(second, op::kNewsMessageDeleted).messageId == 3);
 	quiet(user);
 	quiet(visitor);
 	CHECK(listMessages(admin, 2).messages.size() == 1);
@@ -719,7 +713,7 @@ void testMasks()
 	// The stock group takes everybody.
 	r = ask(visitor, op::kPostNewsMessage, proto::buildPostNews(1, "Open", "to all"));
 	CHECK(ownNotice(r, op::kNewsMessagePosted).messageId == 2);
-	for (FakeSession *s : {&admin, &user, &unknown})
+	for (FakeSession *s : {&admin, &user, &second})
 		CHECK(notice(*s, op::kNewsMessagePosted).messageId == 2);
 }
 

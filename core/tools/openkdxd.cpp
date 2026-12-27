@@ -5,6 +5,7 @@
 
 #include <kdx/server.hpp>
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include <climits>
+#include <sys/resource.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -45,9 +48,11 @@ const char kUsage[] =
     "and Guest.\n";
 
 kdx::Server *running = nullptr;
+volatile std::sig_atomic_t signalled = 0;
 
 void onSignal(int)
 {
+	signalled = 1;
 	if (running)
 		running->stop();
 }
@@ -60,6 +65,24 @@ void logLine(const std::string &line)
 	localtime_r(&now, &parts);
 	std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &parts);
 	std::fprintf(stderr, "%s %s\n", stamp, line.c_str());
+}
+
+// Each caller takes a descriptor and a transfer two; 10.6 starts with 256.
+void raiseFileLimit(unsigned connections)
+{
+	rlimit limit{};
+	if (getrlimit(RLIMIT_NOFILE, &limit) != 0)
+		return;
+	rlim_t wanted = static_cast<rlim_t>(connections) * 2 + 64;
+#ifdef __APPLE__
+	wanted = std::min<rlim_t>(wanted, OPEN_MAX);
+#endif
+	if (limit.rlim_max != RLIM_INFINITY)
+		wanted = std::min(wanted, limit.rlim_max);
+	if (limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < wanted) {
+		limit.rlim_cur = wanted;
+		setrlimit(RLIMIT_NOFILE, &limit);
+	}
 }
 
 [[noreturn]] void fail(const std::string &why)
@@ -216,6 +239,7 @@ int main(int argc, char **argv)
 
 	if (geteuid() == 0)
 		logLine("warning: running as root; a server needs no more than its two folders");
+	raiseFileLimit(o.config.maxConnections);
 	const auto server = kdx::makeServer(o.config, logLine);
 	std::string error;
 	if (!server->start(error))
@@ -231,5 +255,5 @@ int main(int argc, char **argv)
 
 	server->run();
 	running = nullptr;
-	return 0;
+	return signalled ? 0 : 1;
 }

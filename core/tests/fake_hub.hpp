@@ -39,6 +39,7 @@ public:
 	// For the test to set up and to look at.
 	kdx::proto::UserRecord record;
 	kdx::srv::PrivBits bits{};
+	kdx::srv::AccountInfo info{2, "Guest", ""};
 	std::string addr = "127.0.0.1";
 	std::uint16_t portNumber = 50000;
 	std::int64_t connected = 1700000000;
@@ -60,6 +61,7 @@ public:
 
 	std::uint32_t id() const override { return record.id; }
 	const std::string &login() const override { return login_; }
+	const kdx::srv::AccountInfo &account() const override { return info; }
 	const kdx::proto::UserRecord &user() const override { return record; }
 	const std::string &address() const override { return addr; }
 	std::uint16_t port() const override { return portNumber; }
@@ -152,6 +154,12 @@ public:
 				s->push(type, payload);
 	}
 	void accountsChanged() override { accountsChangedCalls++; }
+	std::vector<std::pair<std::string, std::uint32_t>> bans;
+	bool ban(const std::string &address, std::uint32_t seconds) override
+	{
+		bans.emplace_back(address, seconds);
+		return address != "127.0.0.1";
+	}
 	void announceUser(kdx::srv::Session &session) override { announced.push_back(session.id()); }
 	void log(const std::string &line) override { lines.push_back(line); }
 	std::int64_t now() const override { return clock; }
