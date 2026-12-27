@@ -79,3 +79,16 @@ This is interoperability reverse engineering of an abandoned protocol. The
 original Haxial binaries are **not** redistributed here; download them yourself
 (e.g. from preterhuman.net) for testing. No original code is copied; the
 reimplementation is written from behavioral observation and protocol analysis.
+
+## License
+
+BSD 2-Clause, see [LICENSE](LICENSE). It does not cover these files, which are
+the work of others:
+
+| Files | Origin |
+|-------|--------|
+| `gui/agar/assets/kdx.css` | Derived from Agar's stylesheet, BSD 2-Clause (`LICENSE-Agar.txt` beside it) |
+| `gui/agar/assets/fonts/` | DejaVu fonts, under their own free license (`LICENSE-DejaVu.txt` there) |
+| `core/tests/data/*-vectors.txt` | kadex, MIT (`LICENSE-kadex.txt` there) |
+| `core/data/story.bin` | A text by Haxial Software that the handshake requires |
+| `docs/kdx-client-docs.txt` | Text of Haxial Software's client manual |
