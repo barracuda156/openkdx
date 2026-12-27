@@ -26,19 +26,19 @@ through `widgets/kdx_draw.hpp` and nothing else.
 
 | | State | Commit |
 |---|---|---|
-| M0 skeleton | done | a105f2a |
-| M1 core and fake client | done; committed before M0, whose build needs it | 062a016 |
-| M2 skin | done | b67c894 |
-| M3 windows | done | 6027a1f |
-| M4 title bar | done; dragging tested with synthetic events only | d3b30b6 |
-| M5 list | done | 19f8fe5 |
-| M6 Cocoa and timing | partly: there is no G4 timing because `ssh mini` refused the connection on each of three tries | b8f6393 |
-| Stretch: News, File Transfers | done | bd2ff76 |
+| M0 skeleton | done | 42ac87d |
+| M1 core and fake client | done; committed before M0, whose build needs it | 6a9e5a2 |
+| M2 skin | done | 624291f |
+| M3 windows | done | 7cacdcf |
+| M4 title bar | done; dragging tested with synthetic events only | c925444 |
+| M5 list | done | 92419f8 |
+| M6 Cocoa and timing | partly: there is no G4 timing because `ssh mini` refused the connection on each of three tries | 82cfbe4 |
+| Stretch: News, File Transfers | done | f237218 |
 | M7 cleanup and handover | done | the commit with this file |
-| Real client only, Connect window, Address Book | done; used on screen by the user | c10904f, c4195ea |
-| Menus, File Browser with a context menu, transfer blocks, counters, welcome window, Private Messages, User List in colours | done; used on screen by the user, who reported the faults fixed below | c4195ea |
-| Faults from that report: close box, File Browser jumping when dragged, a new folder that would not open, chat without users and server, no menu bar, chat input that does not wrap | fixed; none of the fixes seen on a screen yet | bd9e14c, 0a35a79, 2dda3e2, 4af262e, 964f183, 5ac686b |
-| Trackers: Type pop-up in the Connect and Bookmark windows, the tracker window | done headless against the original tracker program; not seen on a screen | 489d584, bad804e, ec40e07 |
+| Real client only, Connect window, Address Book | done; used on screen by the user | a318589, 200ac06 |
+| Menus, File Browser with a context menu, transfer blocks, counters, welcome window, Private Messages, User List in colours | done; used on screen by the user, who reported the faults fixed below | 200ac06 |
+| Faults from that report: close box, File Browser jumping when dragged, a new folder that would not open, chat without users and server, no menu bar, chat input that does not wrap | fixed; none of the fixes seen on a screen yet | c169031, 7105b88, 90696a5, 29439dc, abb3c06, 943d4a4 |
+| Trackers: Type pop-up in the Connect and Bookmark windows, the tracker window | done headless against the original tracker program; not seen on a screen | 436e9bc, 0a67765, d477c1a |
 
 ## Checked on screen by the user (2026-12-26)
 
