@@ -54,6 +54,9 @@ add_library(kdxserver STATIC ${KDX_SERVER_SOURCES})
 target_include_directories(kdxserver PUBLIC src include)
 target_link_libraries(kdxserver PUBLIC kdxcore kdxwire Threads::Threads)
 
+add_executable(openkdxd tools/openkdxd.cpp)
+target_link_libraries(openkdxd PRIVATE kdxserver)
+
 file(GLOB KDX_SERVER_TESTS CONFIGURE_DEPENDS tests/test_srv_*.cpp)
 foreach(source ${KDX_SERVER_TESTS})
 	get_filename_component(test ${source} NAME_WE)
