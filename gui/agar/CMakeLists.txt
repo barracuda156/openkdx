@@ -2,7 +2,7 @@ option(KDX_AGAR_STATIC "Link the static Agar libraries" OFF)
 
 find_program(AGAR_CONFIG agar-config HINTS /opt/local/bin)
 if(NOT AGAR_CONFIG)
-	message(STATUS "agar-config not found, not building kdx-agar")
+	message(STATUS "agar-config not found, not building openkdx")
 	return()
 endif()
 
@@ -27,7 +27,7 @@ target_compile_options(agar INTERFACE ${AGAR_CFLAGS})
 target_compile_definitions(agar INTERFACE _USE_AGAR_TYPES)
 target_link_libraries(agar INTERFACE ${AGAR_LIBS})
 
-add_executable(kdx-agar
+add_executable(openkdx
 	src/address_book_window.cpp
 	src/app.cpp
 	src/chat_window.cpp
@@ -65,19 +65,19 @@ add_executable(kdx-agar
 	src/widgets/kdx_text_pane.cpp
 	src/widgets/kdx_titlebar.cpp
 	src/widgets/kdx_transfer_list.cpp)
-target_include_directories(kdx-agar PRIVATE src)
-target_link_libraries(kdx-agar PRIVATE kdxcore agar)
-add_custom_command(TARGET kdx-agar POST_BUILD
+target_include_directories(openkdx PRIVATE src)
+target_link_libraries(openkdx PRIVATE kdxcore agar)
+add_custom_command(TARGET openkdx POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E create_symlink
-		${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:kdx-agar>/assets)
+		${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:openkdx>/assets)
 
 if(APPLE)
 	# Built as C with a flag, so that the project needs no OBJC language.
 	set(MAC_SOURCES src/platform/cocoa_app.m src/platform/cocoa_menu.m src/platform/mac_clipboard.m)
-	target_sources(kdx-agar PRIVATE ${MAC_SOURCES})
+	target_sources(openkdx PRIVATE ${MAC_SOURCES})
 	set_source_files_properties(${MAC_SOURCES} PROPERTIES
 		LANGUAGE C COMPILE_OPTIONS "-x;objective-c;-Wno-unused-parameter")
-	target_link_libraries(kdx-agar PRIVATE "-Wl,-framework,Cocoa")
+	target_link_libraries(openkdx PRIVATE "-Wl,-framework,Cocoa")
 
 	# Test tool for tools/run-headless.sh, never linked into the program.
 	add_library(cursorshim SHARED tools/cursorshim.c)

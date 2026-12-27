@@ -23,7 +23,7 @@ if [ ! -d "$dir/root" ]; then
 	rm -rf "$tree"
 	mkdir -p "$tree/audio zone/live sets" "$tree/downloads/big list" "$tree/downloads/mac" \
 		"$tree/downloads/windows" "$tree/hotline and kdx archive" "$tree/server info"
-	echo "Files for the kdx-agar scripts." > "$tree/readme.txt"
+	echo "Files for the openkdx scripts." > "$tree/readme.txt"
 	sized "$tree/KDXClient.sit" 2150
 	sized "$tree/footage.mov" 262144
 	sized "$tree/audio zone/theme.mp3" 4301
@@ -64,7 +64,7 @@ Beyond ASCII: café, Ærø, привет, ┌─┐ ░▒▓
 END
 )
 
-"$kadexd" --listen "127.0.0.1:$port" --root "$dir/root" --name "kdx-agar test" \
+"$kadexd" --listen "127.0.0.1:$port" --root "$dir/root" --name "openkdx test" \
 	--greeting "$greeting" --account guest::guest --admin admin --admin-password "$password" \
 	< /dev/null > "$dir/kadexd.log" 2>&1 &
 echo $! > "$dir/kadexd.pid"

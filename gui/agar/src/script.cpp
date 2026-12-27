@@ -1598,7 +1598,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 		     [&app] {
 			     app.showChat();
 			     clickOn(app.chat.input);
-			     type("hello from kdx-agar");
+			     type("hello from openkdx");
 			     key(AG_KEY_RETURN, '\r');
 		     },
 		     1500},
@@ -1824,7 +1824,7 @@ std::vector<Step> steps(App &app, const std::string &script)
 		     [&app, server] {
 			     kdx::TrackerServerList list;
 			     list.group = "General";
-			     list.servers.push_back({"kdx-agar test", "the server of the scripts", server.host,
+			     list.servers.push_back({"openkdx test", "the server of the scripts", server.host,
 			                             server.port, 1, 1798761600});
 			     list.servers.push_back(
 			         {"A Server With A Rather Long Name Indeed", "", "192.0.2.7", 10700, 12, 0});

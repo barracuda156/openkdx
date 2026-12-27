@@ -13,11 +13,11 @@
 
 static void usage(FILE *to)
 {
-	std::fputs("usage: kdx-agar [--server HOST[:PORT]] [--login NAME] [--password TEXT]\n"
-	           "                [--name NAME] [--address-book FILE] [--driver SPEC]\n"
-	           "                [--assets DIR] [--path REMOTE_DIR]\n"
-	           "                [--shot FILE | --bench FRAMES] [--after MS]\n"
-	           "                [--script NAME [--shot-dir DIR] [--script-address ADDRESS]]\n"
+	std::fputs("usage: openkdx [--server HOST[:PORT]] [--login NAME] [--password TEXT]\n"
+	           "               [--name NAME] [--address-book FILE] [--driver SPEC]\n"
+	           "               [--assets DIR] [--path REMOTE_DIR]\n"
+	           "               [--shot FILE | --bench FRAMES] [--after MS]\n"
+	           "               [--script NAME [--shot-dir DIR] [--script-address ADDRESS]]\n"
 	           "--server connects at start. An IPv6 address with a port goes in brackets:\n"
 	           "[::1]:10700. The default port is 10700, the default login guest.\n",
 	           to);
@@ -80,18 +80,18 @@ int main(int argc, char *argv[])
 #ifdef __APPLE__
 	KdxCommandKeyInstall();
 #endif
-	if (AG_InitCore("kdx-agar", 0) == -1 ||
+	if (AG_InitCore("openkdx", 0) == -1 ||
 	    AG_InitGraphics(options.driver.empty() ? nullptr : options.driver.c_str()) == -1 ||
 	    !loadSkin(options.assets)) {
-		std::fprintf(stderr, "kdx-agar: %s\n", AG_GetError());
+		std::fprintf(stderr, "openkdx: %s\n", AG_GetError());
 		return 1;
 	}
 
 #ifdef __APPLE__
 	if (std::strcmp(agDriverOps->name, "cocoa") == 0 && KdxCocoaInstall() == -1)
-		std::fprintf(stderr, "kdx-agar: cocoa: %s\n", AG_GetError());
+		std::fprintf(stderr, "openkdx: cocoa: %s\n", AG_GetError());
 	if (KdxClipboardInstall() == -1)
-		std::fputs("kdx-agar: no system clipboard\n", stderr);
+		std::fputs("openkdx: no system clipboard\n", stderr);
 #endif
 	registerWidgets();
 	AG_BindGlobalKey(AG_KEY_Q, AGSI_WINCMD, AG_QuitGUI);

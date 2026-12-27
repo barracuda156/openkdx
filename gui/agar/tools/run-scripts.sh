@@ -63,11 +63,11 @@ if want users; then
 fi
 if want messages; then
 	(sleep 5
-	 id=$($cli $addr users | awk '$2 == "kdx-agar" { print $1 }')
+	 id=$($cli $addr users | awk '$2 == "openkdx" { print $1 }')
 	 ($cli --name alice $addr sleep 1 -- pm $id "hello from alice" -- listen 22 > "$out/alice.log" 2>&1 &)
 	 ($cli --name bob $addr sleep 8 -- pm $id "bob here, are you there?" -- listen 14 > "$out/bob.log" 2>&1 &)
 	 ($cli --name carol $addr listen 24 > "$out/carol.log" 2>&1 &)) &
-	run messages --server $addr --name kdx-agar
+	run messages --server $addr --name openkdx
 	sleep 3
 fi
 kill $(server_pid)

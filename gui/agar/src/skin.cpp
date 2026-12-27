@@ -23,7 +23,7 @@ static std::string executablePath()
 	if (n > 0)
 		return std::string(path, static_cast<std::size_t>(n));
 #endif
-	return "./kdx-agar";
+	return "./openkdx";
 }
 
 std::string defaultAssetsDir()

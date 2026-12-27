@@ -2,6 +2,11 @@
 
 Result of `docs/agar-gui-plan.md`, branch `agar-gui`, 2026-12-26.
 
+The program is called `openkdx` since 2026-12-27: the binary, the name in
+the menu bar, its messages and the names the scripts use. Until then it was
+`kdx-agar`, which the plan, the notes files and the names of some folders on
+the test machines still say. The source stays in `gui/agar`.
+
 The prototype works headless on the G5 and on the G4 mini and looks like the
 original client. The user runs it on a real screen on the G5 under `cocoa`
 beside the original and reports back; the last report, of 2026-12-27, was on
@@ -161,8 +166,8 @@ connection as well. A failed connection is shown in a message window titled
 "KDX".
 
 ```
-build/gui/agar/kdx-agar --driver cocoa
-build/gui/agar/kdx-agar --driver cocoa --server kdx.example.org:10700 \
+build/gui/agar/openkdx --driver cocoa
+build/gui/agar/openkdx --driver cocoa --server kdx.example.org:10700 \
       --login NAME --password TEXT --name "Shown Name"
 ```
 
@@ -210,7 +215,7 @@ step.
 | `chat` | `--server` | Return sends, a long line that wraps in the input and is sent, Disconnect, a line sent offline, the Connect window filled from `--server`, Return reconnects |
 | `transfers` | `--server`, `--login admin --password adminpw` | a running download of the 256 MB `footage.mov`, a second one, the context menu, Cancel Transfer, Delete removes the block, an upload, a download that fails, a list long enough to scroll, Clear Finished |
 | `greeting` | `--server` | the welcome window after the login, the wheel, a narrower window, typing in the chat meanwhile, Disconnect, a second login under another name, the close box |
-| `messages` | `--server`, `--name kdx-agar`, three other users | a private message arrives and is counted on the Messages button, the window, a reply, a second sender, a conversation opened from the User List, nothing in the chat, sending offline, a new login |
+| `messages` | `--server`, `--name openkdx`, three other users | a private message arrives and is counted on the Messages button, the window, a reply, a second sender, a conversation opened from the User List, nothing in the chat, sending offline, a new login |
 | `news` | `--server`, newsgroups | opens News, a message, the other group |
 | `real` | `--server` | only what works on any server: the first folder, the first file, a chat line, News, 12 seconds for whatever arrives, Disconnect, a line offline |
 
@@ -250,20 +255,21 @@ Static build: the same with `-B build-static -DKDX_AGAR_STATIC=ON`.
 Local machine, core only: `cmake -S . -B build && make -C build -j1`, then
 `ctest`. The core and its tests are described in `docs/core.md`.
 
-Staged for the console user: `/Users/Shared/kdx-agar-20261227b` on the G5
+Staged for the console user: `/Users/Shared/openkdx-20261227` on the G5
 holds the current static build, its assets and `kdx-cli`. Older folders were
-left as they were: `/Users/Shared/kdx-agar-20261227`, the build the user
-reported on on 2026-12-27, `/Users/Shared/kdx-core-20261226`, from before the
+left as they were: `/Users/Shared/kdx-agar-20261227b`, the last build under
+the old name, `/Users/Shared/kdx-agar-20261227`, the build the user reported
+on on 2026-12-27, `/Users/Shared/kdx-core-20261226`, from before the
 menus, and `/Users/Shared/kdx-agar-20261226`, the one with the simulated
 server.
 The binary contains Agar but still needs these from `/opt/local/lib`: SDL2,
 freetype, fontconfig, jpeg 8, png16, z, intl, iconv. The mini has all of them.
 
 ```
-cd /Users/Shared/kdx-agar-20261227b
-./kdx-agar --driver "sdl2gl(width=1280:height=900)"
-./kdx-agar --driver cocoa
-./kdx-agar --driver "sdl2gl(width=1280:height=900)" --bench 200
+cd /Users/Shared/openkdx-20261227
+./openkdx --driver "sdl2gl(width=1280:height=900)"
+./openkdx --driver cocoa
+./openkdx --driver "sdl2gl(width=1280:height=900)" --bench 200
 ```
 
 ## Screenshots
@@ -535,7 +541,7 @@ Behaviour to know:
 - `stylesheet.c:517`: `AG_Box > "name"` matches a widget by its object name and
   its parent's class. `kdx.css` styles the dialog captions (`form-label`) and
   the default button's frame (`default-button`) that way.
-- Not Agar: `std::ifstream` in `kdx-agar` made the G5 print "pointer being
+- Not Agar: `std::ifstream` in the program made the G5 print "pointer being
   freed was not allocated" several times, presumably GCC's static libstdc++
   meeting the system one that Cocoa loads. The program uses stdio.
 

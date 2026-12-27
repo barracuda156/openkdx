@@ -1,5 +1,7 @@
 # openkdx Agar GUI prototype: implementation plan
 
+> The program this plan calls `kdx-agar` is named `openkdx` since 2026-12-27.
+
 Written 2026-12-25. Executor: a fresh Claude session with no memory of the
 assessment that led here. Reviewer: a later session that checks the result
 against section 9. The user runs the on-screen checks in section 8.

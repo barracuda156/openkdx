@@ -121,7 +121,7 @@ exists.
 ## Building
 
 ```
-cmake -S . -B build -DKDX_BUILD_GUI=OFF      # leave the option out to build kdx-agar too
+cmake -S . -B build -DKDX_BUILD_GUI=OFF      # leave the option out to build the GUI, openkdx, too
 make -C build -j1
 (cd build && ctest)
 ```

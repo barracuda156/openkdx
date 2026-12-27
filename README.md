@@ -55,7 +55,7 @@ Full notes: [docs/protocol.md](docs/protocol.md).
 | `research/` | Scripts to run the original i386 binaries on a modern host |
 | `kdxproto/` | The reimplementation (Python reference library) |
 | `core/` | C++ client core without any GUI, its tests and `kdx-cli`; see `docs/core.md` |
-| `gui/agar/` | `kdx-agar`, a prototype GUI on the Agar toolkit; see `docs/agar-gui/handover.md` |
+| `gui/agar/` | `openkdx`, the client: a GUI on the Agar toolkit; see `docs/agar-gui/handover.md` |
 
 ### tools/
 
