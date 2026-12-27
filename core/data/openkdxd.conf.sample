@@ -1,0 +1,30 @@
+# openkdxd configuration: one "key = value" per line.
+
+# The name shown in the server list (at most 255 bytes).
+name = openkdx server
+# A line about the server (at most 255 bytes).
+description =
+# What the server calls itself (at most 255 bytes); may be empty.
+hostname =
+# The welcome text shown after login; use "..." with \n for line breaks.
+greeting =
+# Alternative to greeting: a file whose contents are the welcome text (up to 64 KB).
+# greeting_file = greeting.txt
+# The address to listen on; empty is every IPv4 interface.
+bind =
+# The TCP port, 1 to 65535.
+port = 10700
+# The folder whose contents are shared.
+share =
+# The folder where accounts, news and other server data are kept.
+data =
+# Whether an alias or link in the share may lead out of it: yes or no.
+follow_outside_links = no
+# The most connections, logins and transfers together (1 to 100000).
+max_connections = 256
+# The most connections from one address (1 to 100000).
+max_per_address = 16
+# The most transfers at once for one user (1 to 1000).
+max_transfers_per_user = 8
+# Idle time after which a login is dropped; 0 never (0 to 86400000).
+idle_timeout = 0
