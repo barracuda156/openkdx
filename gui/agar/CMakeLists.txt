@@ -66,6 +66,8 @@ add_executable(openkdx
 	src/widgets/kdx_titlebar.cpp
 	src/widgets/kdx_transfer_list.cpp)
 target_include_directories(openkdx PRIVATE src)
+target_compile_definitions(openkdx PRIVATE
+	KDX_ASSETS_DIR="${CMAKE_INSTALL_FULL_DATADIR}/openkdx")
 target_link_libraries(openkdx PRIVATE kdxcore agar)
 add_custom_command(TARGET openkdx POST_BUILD
 	COMMAND ${CMAKE_COMMAND} -E create_symlink
@@ -80,9 +82,14 @@ if(APPLE)
 	target_link_libraries(openkdx PRIVATE "-Wl,-framework,Cocoa")
 
 	# Test tool for tools/run-headless.sh, never linked into the program.
-	add_library(cursorshim SHARED tools/cursorshim.c)
-	set_target_properties(cursorshim PROPERTIES PREFIX "" LINKER_LANGUAGE C)
-	target_compile_options(cursorshim PRIVATE ${AGAR_CFLAGS} -Wno-unused-parameter)
-	# SDL only: Agar here would load a second copy into the static build.
-	target_link_libraries(cursorshim PRIVATE "-L${AGAR_PREFIX}/lib" SDL2)
+	if(BUILD_TESTING)
+		add_library(cursorshim SHARED tools/cursorshim.c)
+		set_target_properties(cursorshim PROPERTIES PREFIX "" LINKER_LANGUAGE C)
+		target_compile_options(cursorshim PRIVATE ${AGAR_CFLAGS} -Wno-unused-parameter)
+		# SDL only: Agar here would load a second copy into the static build.
+		target_link_libraries(cursorshim PRIVATE "-L${AGAR_PREFIX}/lib" SDL2)
+	endif()
 endif()
+
+install(TARGETS openkdx RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY assets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/openkdx)

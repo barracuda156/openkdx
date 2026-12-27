@@ -29,7 +29,8 @@ static std::string executablePath()
 std::string defaultAssetsDir()
 {
 	const std::string exe = executablePath();
-	return exe.substr(0, exe.rfind('/')) + "/assets";
+	const std::string beside = exe.substr(0, exe.rfind('/')) + "/assets";
+	return access((beside + "/kdx.css").c_str(), R_OK) == 0 ? beside : KDX_ASSETS_DIR;
 }
 
 bool loadSkin(const std::string &assetsDir)

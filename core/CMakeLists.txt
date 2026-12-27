@@ -30,43 +30,61 @@ add_library(kdxcore STATIC
 target_include_directories(kdxcore PUBLIC include)
 target_link_libraries(kdxcore PRIVATE kdxwire PUBLIC Threads::Threads)
 
-foreach(test crypto handshake)
-	add_executable(test_${test} tests/test_${test}.cpp)
-	target_link_libraries(test_${test} PRIVATE kdxwire)
-endforeach()
-foreach(test event_queue address_book messages files news tracker client)
-	add_executable(test_${test} tests/test_${test}.cpp)
-	target_link_libraries(test_${test} PRIVATE kdxcore kdxwire)
-endforeach()
 add_executable(kdx-cli tools/kdx-cli.cpp)
 target_link_libraries(kdx-cli PRIVATE kdxcore)
 
-foreach(test crypto handshake event_queue address_book messages files news tracker client)
-	target_compile_definitions(test_${test} PRIVATE
-		KDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-	add_test(NAME ${test} COMMAND test_${test})
-endforeach()
+if(BUILD_TESTING)
+	foreach(test crypto handshake)
+		add_executable(test_${test} tests/test_${test}.cpp)
+		target_link_libraries(test_${test} PRIVATE kdxwire)
+	endforeach()
+	foreach(test event_queue address_book messages files news tracker client)
+		add_executable(test_${test} tests/test_${test}.cpp)
+		target_link_libraries(test_${test} PRIVATE kdxcore kdxwire)
+	endforeach()
+	foreach(test crypto handshake event_queue address_book messages files news tracker client)
+		target_compile_definitions(test_${test} PRIVATE
+			KDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+		add_test(NAME ${test} COMMAND test_${test})
+	endforeach()
+endif()
 
-# The server. Its sources and tests are found by pattern while the parts are
-# being written; see docs/server.md.
-file(GLOB KDX_SERVER_SOURCES CONFIGURE_DEPENDS src/server/*.cpp)
-add_library(kdxserver STATIC ${KDX_SERVER_SOURCES})
+# The server; see docs/server.md.
+add_library(kdxserver STATIC
+	src/server/accounts.cpp
+	src/server/accounts_wire.cpp
+	src/server/chat_wire.cpp
+	src/server/chats.cpp
+	src/server/config.cpp
+	src/server/engine.cpp
+	src/server/files_wire.cpp
+	src/server/handlers_accounts.cpp
+	src/server/handlers_chat.cpp
+	src/server/handlers_files.cpp
+	src/server/handlers_news.cpp
+	src/server/news_store.cpp
+	src/server/news_wire.cpp
+	src/server/peer_link.cpp
+	src/server/session.cpp
+	src/server/share.cpp)
 target_include_directories(kdxserver PUBLIC src include)
 target_link_libraries(kdxserver PUBLIC kdxcore kdxwire Threads::Threads)
 
 add_executable(openkdxd tools/openkdxd.cpp)
 target_link_libraries(openkdxd PRIVATE kdxserver)
 
-file(GLOB KDX_SERVER_TESTS CONFIGURE_DEPENDS tests/test_srv_*.cpp)
-foreach(source ${KDX_SERVER_TESTS})
-	get_filename_component(test ${source} NAME_WE)
-	string(REPLACE "test_" "" name ${test})
-	add_executable(${test} ${source})
-	target_link_libraries(${test} PRIVATE kdxserver)
-	target_compile_definitions(${test} PRIVATE
-		KDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
-	add_test(NAME ${name} COMMAND ${test})
-endforeach()
+if(BUILD_TESTING)
+	foreach(test accounts chat config engine files link news)
+		add_executable(test_srv_${test} tests/test_srv_${test}.cpp)
+		target_link_libraries(test_srv_${test} PRIVATE kdxserver)
+		target_compile_definitions(test_srv_${test} PRIVATE
+			KDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+		add_test(NAME srv_${test} COMMAND test_srv_${test})
+	endforeach()
+endif()
+
+install(TARGETS kdx-cli openkdxd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/openkdxd.conf.sample DESTINATION ${CMAKE_INSTALL_DATADIR}/openkdx)
 
 # The simulated client the GUI was first written against, kept in reserve.
 option(KDX_BUILD_FAKE_CLIENT "Build the simulated client and its test" OFF)

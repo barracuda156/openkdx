@@ -14,10 +14,14 @@ if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 	add_link_options(-static-libstdc++ -static-libgcc)
 endif()
 
+include(GNUInstallDirs)
 find_package(Threads REQUIRED)
-enable_testing()
 
 option(KDX_BUILD_GUI "Build the Agar GUI" ON)
+option(BUILD_TESTING "Build the tests" ON)
+if(BUILD_TESTING)
+	enable_testing()
+endif()
 
 add_subdirectory(core)
 if(KDX_BUILD_GUI)
