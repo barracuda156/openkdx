@@ -47,6 +47,24 @@ foreach(test crypto handshake event_queue address_book messages files news track
 	add_test(NAME ${test} COMMAND test_${test})
 endforeach()
 
+# The server. Its sources and tests are found by pattern while the parts are
+# being written; see docs/server.md.
+file(GLOB KDX_SERVER_SOURCES CONFIGURE_DEPENDS src/server/*.cpp)
+add_library(kdxserver STATIC ${KDX_SERVER_SOURCES})
+target_include_directories(kdxserver PUBLIC src include)
+target_link_libraries(kdxserver PUBLIC kdxcore kdxwire Threads::Threads)
+
+file(GLOB KDX_SERVER_TESTS CONFIGURE_DEPENDS tests/test_srv_*.cpp)
+foreach(source ${KDX_SERVER_TESTS})
+	get_filename_component(test ${source} NAME_WE)
+	string(REPLACE "test_" "" name ${test})
+	add_executable(${test} ${source})
+	target_link_libraries(${test} PRIVATE kdxserver)
+	target_compile_definitions(${test} PRIVATE
+		KDX_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+	add_test(NAME ${name} COMMAND ${test})
+endforeach()
+
 # The simulated client the GUI was first written against, kept in reserve.
 option(KDX_BUILD_FAKE_CLIENT "Build the simulated client and its test" OFF)
 if(KDX_BUILD_FAKE_CLIENT)
