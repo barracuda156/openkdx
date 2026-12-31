@@ -156,7 +156,8 @@ struct Node {
 	Bytes data;
 	std::uint64_t size = 0;
 	std::int64_t modified = 0;
-	bool hollow = false; // listed with its size, holds nothing
+	bool hollow = false; // listed with its size, breaks off soon
+	Bytes fork;
 };
 
 struct NewsItem {
@@ -235,7 +236,7 @@ public:
 	struct Upload {
 		Bytes data; // the file as stored
 		std::uint64_t declared = 0;
-		std::uint64_t offset = 0;      // what the 416 said was held already
+		std::uint64_t offset = 0;      // where the data went on
 		std::uint64_t frameLength = 0; // of the 417 that carried the data
 		std::int64_t modified = 0;
 	};
@@ -264,6 +265,15 @@ public:
 		require(::getsockname(listen_, reinterpret_cast<sockaddr *>(&a), &len) == 0,
 		        "getsockname");
 		port_ = ntohs(a.sin_port);
+		transferListen_ = ::socket(AF_INET, SOCK_STREAM, 0);
+		require(transferListen_ != -1, "socket");
+		a.sin_port = 0;
+		require(::bind(transferListen_, reinterpret_cast<const sockaddr *>(&a), sizeof a) == 0,
+		        "bind");
+		require(::listen(transferListen_, 64) == 0, "listen");
+		require(::getsockname(transferListen_, reinterpret_cast<sockaddr *>(&a), &len) == 0,
+		        "getsockname");
+		transferPort_ = ntohs(a.sin_port);
 		require(::pipe(wake_) == 0, "pipe");
 		acceptThread_ = std::thread([this] { acceptLoop(); });
 	}
@@ -286,6 +296,7 @@ public:
 		for (const auto &c : conns_)
 			::close(c->fd);
 		::close(listen_);
+		::close(transferListen_);
 		::close(wake_[0]);
 		::close(wake_[1]);
 	}
@@ -294,6 +305,8 @@ public:
 	TestServer &operator=(const TestServer &) = delete;
 
 	std::uint16_t port() const { return port_; }
+	// Open from the start, but clients hear of it only from announcePort().
+	std::uint16_t transferPort() const { return transferPort_; }
 
 	// Setting up.
 
@@ -323,6 +336,15 @@ public:
 		n.size = size;
 		n.modified = modified;
 		n.hollow = true;
+		put(path, std::move(n));
+	}
+	void addForkedFile(const Path &path, Bytes data, Bytes fork, std::int64_t modified)
+	{
+		Node n;
+		n.size = data.size();
+		n.data = std::move(data);
+		n.fork = std::move(fork);
+		n.modified = modified;
 		put(path, std::move(n));
 	}
 	// The first part of a file whose upload is to be resumed.
@@ -392,6 +414,24 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		infoDelay_ = delay;
 	}
+	void announcePort(std::uint16_t port)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		announcedPort_ = port;
+	}
+	// What becomes of a second request on a transfer connection.
+	enum class Reuse { Serve, HangUp, Refuse };
+	void setReuse(Reuse how)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		reuse_ = how;
+	}
+	// Leave out the frame for the resource fork.
+	void setNoForkFrame(bool on)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		noForkFrame_ = on;
+	}
 	void setRefuseTransfers(bool on)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
@@ -458,6 +498,16 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		return connections_;
+	}
+	int paused()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return paused_[releases_];
+	}
+	int transfersAtPort()
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		return transfersAtPort_;
 	}
 	int transferConnections()
 	{
@@ -707,12 +757,13 @@ private:
 		return w.take();
 	}
 
-	static Bytes serverInfo(const MasterKey &key, std::uint32_t userId)
+	static Bytes serverInfo(const MasterKey &key, std::uint16_t transferPort, std::uint32_t userId)
 	{
 		const std::string strings[] = {kName, kDescription, kHostname};
 		Writer w(0x4c);
 		w.setRaw(0x00, key.data(), key.size());
-		w.setU64(0x20, userId);
+		w.setU32(0x20, transferPort);
+		w.setU32(0x24, userId);
 		w.setU16(0x28, 0x0654);
 		w.setU32(0x44, 2);
 		for (std::size_t i = 0; i < 3; i++) {
@@ -812,17 +863,19 @@ private:
 	void acceptLoop()
 	{
 		for (;;) {
-			pollfd fds[2] = {{listen_, POLLIN, 0}, {wake_[0], POLLIN, 0}};
-			if (::poll(fds, 2, -1) == -1) {
+			pollfd fds[3] = {
+			    {listen_, POLLIN, 0}, {wake_[0], POLLIN, 0}, {transferListen_, POLLIN, 0}};
+			if (::poll(fds, 3, -1) == -1) {
 				if (errno == EINTR)
 					continue;
 				return;
 			}
 			if (fds[1].revents != 0)
 				return;
-			if ((fds[0].revents & POLLIN) == 0)
+			const bool atPort = (fds[2].revents & POLLIN) != 0;
+			if (!atPort && (fds[0].revents & POLLIN) == 0)
 				continue;
-			const int fd = ::accept(listen_, nullptr, nullptr);
+			const int fd = ::accept(atPort ? transferListen_ : listen_, nullptr, nullptr);
 			if (fd == -1)
 				continue;
 			::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) & ~O_NONBLOCK);
@@ -835,6 +888,7 @@ private:
 			c->fd = fd;
 			std::lock_guard<std::mutex> lock(mutex_);
 			const unsigned number = static_cast<unsigned>(connections_++);
+			transfersAtPort_ += atPort;
 			conns_.push_back(c);
 			c->thread = std::thread([this, c, number] {
 				serve(c, number);
@@ -1118,6 +1172,7 @@ private:
 		std::chrono::milliseconds delay;
 		Misbehave mode;
 		std::string greet;
+		std::uint16_t transferPort;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			s.name = name;
@@ -1136,6 +1191,7 @@ private:
 					others.push_back(o->conn);
 			}
 			key = transferKey_;
+			transferPort = announcedPort_;
 			delay = infoDelay_;
 			mode = misbehave_;
 			greet = greeting_;
@@ -1153,7 +1209,7 @@ private:
 			push(*o, op::kUserJoined, mine);
 		if (delay.count() > 0)
 			std::this_thread::sleep_for(delay);
-		if (!push(c, op::kServerInfo, serverInfo(key, s.id)))
+		if (!push(c, op::kServerInfo, serverInfo(key, transferPort, s.id)))
 			return false;
 		if (!greet.empty()) {
 			Writer w(4);
@@ -1476,25 +1532,36 @@ private:
 		return true;
 	}
 
-	// A transfer connection: one file, then the client hangs up.
+	// A transfer connection: one file after another.
 
 	void serveTransfer(Conn &c)
 	{
 		FrameReader reader(c.fd, *c.cipher);
 		Frame f;
-		if (reader.next(f)) {
+		bool served = false;
+		const auto reuse = [this] {
+			std::lock_guard<std::mutex> lock(mutex_);
+			return reuse_;
+		};
+		while (reader.next(f)) {
 			count(f.header.type);
+			if (served && reuse() == Reuse::Refuse) {
+				answer(c, f, Code(1, 3));
+				continue;
+			}
+			served = true;
 			if (f.header.type == op::kDownload) {
 				if (!serveDownload(c, f))
 					return;
 			} else if (f.header.type == op::kUpload) {
-				serveUpload(c, reader, f);
+				if (!serveUpload(c, reader, f))
+					return;
 			} else {
-				problem("transfer connection opened with " + std::to_string(f.header.type));
+				problem("request " + std::to_string(f.header.type) + " on a transfer connection");
 				answer(c, f, Code(1, 4));
 			}
-			while (reader.next(f))
-				problem("frame " + std::to_string(f.header.type) + " after a transfer");
+			if (reuse() == Reuse::HangUp)
+				return;
 		}
 		if (reader.broken())
 			problem("a transfer stream that cannot be decoded");
@@ -1511,11 +1578,14 @@ private:
 			answer(c, f, kNoFile);
 			return true;
 		}
-		if (p.u64(8) != std::optional<std::uint64_t>(~std::uint64_t(0)) || p.data()[0x17] != 0)
+		// All ones: the resource fork is not wanted.
+		const bool withFork = *p.u64(8) == 0;
+		if (*p.u64(0) != 0 || (!withFork && *p.u64(8) != ~std::uint64_t(0)) || p.data()[0x17] != 0)
 			problem("a 412 with an unexpected header");
 		Node node;
 		bool found = false;
 		std::uint64_t pauseAt;
+		bool noForkFrame;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			const auto it = tree_.find(*path);
@@ -1524,6 +1594,7 @@ private:
 				found = true;
 			}
 			pauseAt = pauseAt_;
+			noForkFrame = noForkFrame_;
 		}
 		if (!found) {
 			answer(c, f, kNoFile);
@@ -1533,6 +1604,7 @@ private:
 		const std::string mime = kdx::proto::kDefaultMime;
 		Writer w(0x4c);
 		w.setU64(0x00, node.size);
+		w.setU64(0x08, node.fork.size());
 		w.setU64(0x18, kdx::unixSecondsToKdx(node.modified));
 		w.setU64(0x20, kdx::unixSecondsToKdx(node.modified));
 		w.setU32(0x30, 1);
@@ -1540,19 +1612,21 @@ private:
 		w.setU8(0x49, static_cast<std::uint8_t>(mime.size()));
 		w.str(name);
 		w.str(mime);
-		if (!reply(c, f, op::kDownloadReply, w.bytes()) || node.hollow)
+		if (!reply(c, f, op::kDownloadReply, w.bytes()))
 			return true;
+		if (node.hollow)
+			node.data = pattern(100000, 1);
 
 		FrameHeader h;
 		h.ref = f.header.ref;
 		h.type = op::kDownloadData;
 		h.counter = kdx::kReplyCounter;
-		h.length = static_cast<std::uint32_t>(node.data.size());
+		h.length = node.size;
 		std::uint8_t block[kdx::kFrameHeaderLen];
 		kdx::encodeFrameHeader(*c.cipher, h, block);
 		if (!sendAll(c.fd, block, sizeof block))
 			return true;
-		kdx::FrameBodyEncoder body(*c.cipher, h.ref, node.data.size());
+		kdx::FrameBodyEncoder body(*c.cipher, h.ref, node.size);
 		Bytes wire;
 		std::size_t sent = 0;
 		bool paused = pauseAt == 0;
@@ -1571,7 +1645,10 @@ private:
 					return false;
 			}
 		}
-		push(c, op::kDownloadData, Bytes());
+		if (node.hollow)
+			return false;
+		if (!noForkFrame)
+			push(c, op::kDownloadData, withFork ? node.fork : Bytes());
 		return true;
 	}
 
@@ -1585,12 +1662,12 @@ private:
 		return !stopping_ && std::find(aborted_.begin(), aborted_.end(), gen) == aborted_.end();
 	}
 
-	void serveUpload(Conn &c, FrameReader &reader, const Frame &f)
+	bool serveUpload(Conn &c, FrameReader &reader, const Frame &f)
 	{
 		const View p(f.payload);
 		if (p.size() < 0x4c) {
 			problem("a short 415");
-			return;
+			return false;
 		}
 		const std::uint64_t size = *p.u64(0x00);
 		const std::uint64_t modified = *p.u64(0x20);
@@ -1601,7 +1678,7 @@ private:
 			const std::size_t n = p.data()[0x48 + i];
 			if (!p.has(off, n)) {
 				problem("a 415 whose strings run past its end");
-				return;
+				return false;
 			}
 			if (i == 0)
 				name = textAt(p, off, n);
@@ -1613,7 +1690,7 @@ private:
 		    *p.u32(0x30) != 1) {
 			problem("a malformed 415");
 			answer(c, f, kDenied);
-			return;
+			return true;
 		}
 		Path target = *folder;
 		target.push_back(name);
@@ -1632,29 +1709,31 @@ private:
 		}
 		if (code != kOk) {
 			answer(c, f, code);
-			return;
+			return true;
 		}
 		Writer ready(24);
 		ready.setU64(0x00, held.size());
 		ready.setU64(0x08, ~std::uint64_t(0));
 		if (!reply(c, f, op::kUploadReady, ready.bytes()))
-			return;
+			return false;
 		if (hold && !pause())
-			return;
+			return false;
+		if (held.size() < size)
+			held.resize(held.size() - held.size() % kdx::proto::kResumeUnit);
 
 		Frame data, end;
 		if (!reader.next(data))
-			return;
+			return false;
 		if (data.header.type != op::kUploadData) {
 			problem("frame " + std::to_string(data.header.type) + " instead of the 417");
-			return;
+			return false;
 		}
 		if (!reader.next(end))
-			return;
+			return false;
 		if (end.header.type != op::kUploadData || !end.payload.empty()) {
 			problem("frame " + std::to_string(end.header.type) + " of " +
 			        std::to_string(end.payload.size()) + " bytes instead of the empty 417");
-			return;
+			return false;
 		}
 		Upload u;
 		u.declared = size;
@@ -1676,12 +1755,18 @@ private:
 			uploads_[target] = std::move(u);
 			partials_.erase(target);
 		}
-		reply(c, f, op::kUploadDone, Bytes());
+		return push(c, op::kUploadDone, Bytes());
 	}
 
 	int listen_ = -1;
+	int transferListen_ = -1;
 	int wake_[2] = {-1, -1};
 	std::uint16_t port_ = 0;
+	std::uint16_t transferPort_ = 0;
+	std::uint16_t announcedPort_ = 0;
+	int transfersAtPort_ = 0;
+	Reuse reuse_ = Reuse::Serve;
+	bool noForkFrame_ = false;
 	std::thread acceptThread_;
 
 	std::mutex mutex_;

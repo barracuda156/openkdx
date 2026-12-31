@@ -30,6 +30,12 @@ constexpr std::uint32_t kFrameMax = 64u << 20;
 constexpr std::size_t kPendingSoftMax = 256;
 constexpr std::size_t kPendingHardMax = 16384;
 constexpr auto kLoginTimeout = std::chrono::seconds(30);
+constexpr auto kInfoTimeout = std::chrono::seconds(30);
+constexpr auto kLineKeep = std::chrono::seconds(30);
+// The original server blocks an address for the 31st connection in 300 s.
+constexpr std::size_t kLinesMax = 25;
+constexpr auto kLinesTime = std::chrono::seconds(300);
+constexpr auto kRelistTime = std::chrono::seconds(30);
 constexpr auto kKeepAlive = std::chrono::seconds(120);
 constexpr auto kBusyTick = std::chrono::milliseconds(200);
 
@@ -284,7 +290,6 @@ private:
 	{
 		post([this, request] {
 			transfers_.push_back(std::make_unique<Transfer>(request, events_));
-			startTransfers();
 		});
 		return request.id;
 	}
@@ -305,11 +310,12 @@ private:
 				task();
 			checkLookup();
 			afterControlIo();
-			sweepTransfers();
+			runTransfers();
 			waitAndServe();
 			tick();
 		}
 		transfers_.clear();
+		lines_.clear();
 		control_.reset();
 	}
 
@@ -337,6 +343,10 @@ private:
 			watch(t->fd(), t->wantsWrite());
 			busy = true;
 		}
+		for (auto &l : lines_) {
+			watch(l.channel->fd(), false);
+			busy = true;
+		}
 
 		const auto wait = busy ? std::chrono::duration_cast<std::chrono::milliseconds>(kBusyTick)
 		                       : std::chrono::duration_cast<std::chrono::milliseconds>(kKeepAlive);
@@ -349,6 +359,10 @@ private:
 
 		if (FD_ISSET(wake_->readFd(), &readable))
 			wake_->drain();
+		// Between two transfers the server has nothing to say but goodbye.
+		lines_.erase(std::remove_if(lines_.begin(), lines_.end(), [&](const Line &l) {
+			return FD_ISSET(l.channel->fd(), &readable) != 0;
+		}), lines_.end());
 		if (control_ && control_->fd() >= 0) {
 			const int fd = control_->fd();
 			if (FD_ISSET(fd, &writable))
@@ -379,9 +393,49 @@ private:
 			else if (loggedIn_ && !options_.tracker && now - lastSent_ >= kKeepAlive)
 				request(op::kPing, Bytes(), Pending());
 		}
-		for (auto &t : transfers_)
+		for (auto &t : transfers_) {
 			t->onTick(now);
-		sweepTransfers();
+			if (!haveInfo_ && now - t->created() > kInfoTimeout)
+				t->fail("the server did not say how to open a transfer");
+		}
+		lines_.erase(std::remove_if(lines_.begin(), lines_.end(), [&](const Line &l) {
+			return now - l.since > kLineKeep;
+		}), lines_.end());
+		runTransfers();
+	}
+
+	// One queue for downloads and one for uploads, like the original client,
+	// each over one connection for as long as the server keeps it. Servers
+	// limit the connections of an address, in number and in rate, and the
+	// downloads of a user.
+	void runTransfers()
+	{
+		bool again;
+		do {
+			sweepTransfers();
+			const bool down = startTransfer(false), up = startTransfer(true);
+			again = down || up;
+		} while (again);
+		relist();
+	}
+
+	// What was sent is visible in its folder now. The original server counts
+	// requests, so a folder is not listed again for each of many files.
+	void relist()
+	{
+		const Clock::time_point now = Clock::now();
+		for (auto it = stale_.begin(); it != stale_.end();) {
+			const bool more = std::any_of(transfers_.begin(), transfers_.end(), [&](const auto &t) {
+				return t->request().upload && t->request().remote == it->first;
+			});
+			if (more && now < it->second) {
+				++it;
+				continue;
+			}
+			const Path folder = it->first;
+			it = stale_.erase(it);
+			doListDir(folder);
+		}
 	}
 
 	void sweepTransfers()
@@ -391,12 +445,12 @@ private:
 				++it;
 				continue;
 			}
-			// What was sent is visible in the folder now.
-			const Transfer::Request done = (*it)->request();
-			const bool sent = done.upload && (*it)->succeeded();
+			const Transfer::Request &done = (*it)->request();
+			if (done.upload && (*it)->succeeded() && loggedIn_)
+				stale_.emplace(done.remote, Clock::now() + kRelistTime);
+			if (auto channel = (*it)->takeChannel())
+				lines_.push_back({std::move(channel), Clock::now()});
 			it = transfers_.erase(it);
-			if (sent && loggedIn_)
-				doListDir(done.remote);
 		}
 	}
 
@@ -404,6 +458,8 @@ private:
 	{
 		if (control_ || lookup_)
 			drop(std::string());
+		if (options.host != options_.host || options.port != options_.port)
+			opened_.clear();
 		options_ = options;
 		auto lookup = std::make_shared<Lookup>();
 		lookup_ = lookup;
@@ -451,6 +507,8 @@ private:
 		const bool had = control_ || lookup_;
 		lookup_.reset();
 		control_.reset();
+		lines_.clear();
+		stale_.clear();
 		pending_.clear();
 		bodies_.clear();
 		payload_.clear();
@@ -611,16 +669,49 @@ private:
 			events_.push(Failure{p.action, why});
 	}
 
-	void startTransfers()
+	// The next one of a queue. Whether it is over already.
+	bool startTransfer(bool upload)
 	{
-		for (auto &t : transfers_) {
-			if (t->started() || t->finished())
-				continue;
-			if (!control_ && !lookup_)
-				t->fail("not connected");
-			else if (haveInfo_)
-				t->start(control_->peer(), transferKey_, userId_);
+		const auto next = std::find_if(transfers_.begin(), transfers_.end(), [&](const auto &t) {
+			return t->request().upload == upload && !t->finished();
+		});
+		if (next == transfers_.end())
+			return false;
+		if (!control_ && !lookup_) {
+			(*next)->fail("not connected");
+			return true;
 		}
+		if (!haveInfo_ || (*next)->started())
+			return false;
+		if (!lines_.empty()) {
+			std::unique_ptr<Channel> channel = std::move(lines_.back().channel);
+			lines_.pop_back();
+			(*next)->start(std::move(channel), true);
+		} else if (mayOpenLine()) {
+			(*next)->start(openLine(), false);
+		}
+		return (*next)->finished();
+	}
+
+	bool mayOpenLine()
+	{
+		const Clock::time_point now = Clock::now();
+		while (!opened_.empty() && now - opened_.front() > kLinesTime)
+			opened_.pop_front();
+		return opened_.size() < kLinesMax;
+	}
+
+	std::unique_ptr<Channel> openLine()
+	{
+		opened_.push_back(Clock::now());
+		std::vector<Address> addresses;
+		if (transferPort_ != 0)
+			addresses.push_back(withPort(control_->peer(), transferPort_));
+		addresses.push_back(control_->peer());
+		hs::OpenerSpec spec;
+		spec.userId = userId_;
+		spec.demand = hs::kDemandTransfer;
+		return std::make_unique<Channel>(std::move(addresses), transferKey_, spec);
 	}
 
 	// Frames of the control connection.
@@ -696,10 +787,10 @@ private:
 		case op::kServerInfo:
 			if (const auto info = proto::parseServerInfo(payload)) {
 				transferKey_ = info->transferKey;
-				userId_ = static_cast<std::uint32_t>(info->userId);
-				haveInfo_ = info->userId != 0 && info->userId <= 0xFFFFFFFFu;
+				transferPort_ = info->transferPort;
+				userId_ = info->userId;
+				haveInfo_ = userId_ != 0;
 				events_.push(ServerInfo{info->name, info->description, info->hostname, userId_});
-				startTransfers();
 			}
 			break;
 		case op::kServerGreeting:
@@ -954,9 +1045,17 @@ private:
 	std::vector<proto::UserRecord> users_;
 	bool haveInfo_ = false;
 	MasterKey transferKey_{};
+	std::uint16_t transferPort_ = 0;
 	std::uint32_t userId_ = 0;
 	std::map<std::pair<std::uint32_t, std::uint32_t>, std::string> bodies_;
-	std::vector<std::unique_ptr<Transfer>> transfers_;
+	std::vector<std::unique_ptr<Transfer>> transfers_; // in the order they were asked for
+	struct Line {
+		std::unique_ptr<Channel> channel;
+		Clock::time_point since;
+	};
+	std::vector<Line> lines_; // transfer connections between two transfers
+	std::deque<Clock::time_point> opened_;
+	std::map<Path, Clock::time_point> stale_; // folders to list, and by when
 
 	// KDX_TRACE in the environment lists every frame on stderr, KDX_TRACE=2
 	// with the first bytes of what the server sent.

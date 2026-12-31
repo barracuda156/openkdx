@@ -91,7 +91,8 @@ std::optional<std::uint32_t> parseUserDeparted(View payload);
 
 struct ServerInfo {
 	MasterKey transferKey{};
-	std::uint64_t userId = 0; // our own id on this connection
+	std::uint16_t transferPort = 0; // 0: transfers use the port of the login
+	std::uint32_t userId = 0;       // our own id on this connection
 	std::uint16_t version = 0;
 	std::string name;
 	std::string description;

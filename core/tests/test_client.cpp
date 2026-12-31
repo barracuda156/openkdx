@@ -777,9 +777,11 @@ void testDownloads()
 		CHECK(!fileExists(file) && !fileExists(file + ".part"));
 	}
 	{
+		// The server hangs up early in a frame of more than 4 GB.
 		const std::string file = local("huge.iso");
 		const TransferProgress t = outcome(p, p->download({"huge.iso"}, file), "huge.iso");
 		CHECK(t.state == TransferState::Failed && !t.error.empty());
+		CHECK(t.total == kHuge && t.done > 0 && t.done <= 100000);
 		CHECK(!fileExists(file) && !fileExists(file + ".part"));
 		const std::string nowhere = local("no/such/dir");
 		const TransferProgress u = outcome(p, p->download({"dl", "f17"}, nowhere), "f17");
@@ -857,19 +859,131 @@ void testDownloads()
 		server.pauseDownloads(0);
 	}
 
-	section("two downloads at once");
+	section("downloads asked for at once run in turn on one connection");
 	{
+		Probe q;
+		login(q, options(server, "Queuer"));
+		const int before = server.transferConnections();
 		server.pauseDownloads(kBig / 3);
-		const std::uint32_t one = p->download({"dl", "big1"}, local("big1"));
-		const std::uint32_t two = p->download({"dl", "big2"}, local("big2"));
-		CHECK(server.waitPaused(2));
-		server.release();
+		const std::uint32_t one = q->download({"dl", "big1"}, local("big1"));
+		const std::uint32_t gone = q->download({"dl", "f65536"}, local("gone"));
+		const std::uint32_t none = q->download({"dl", "missing"}, local("none"));
+		const std::uint32_t empty = q->download({"dl", "f0"}, local("empty"));
+		const std::uint32_t two = q->download({"dl", "big2"}, local("big2"));
+		CHECK(server.waitPaused(1));
+		q.settle(50);
+		CHECK(server.paused() == 1);
+		CHECK(q.next<TransferProgress>([&](const auto &t) { return t.id == two; }).waiting);
+		q->cancelTransfer(gone);
+		const TransferProgress g = outcome(q, gone, "f65536");
+		CHECK(g.state == TransferState::Cancelled && !g.waiting);
 		server.pauseDownloads(0);
-		const TransferProgress t1 = outcome(p, one, "big1");
-		const TransferProgress t2 = outcome(p, two, "big2");
-		CHECK(t1.state == TransferState::Done && t2.state == TransferState::Done);
+		server.release();
+		CHECK(outcome(q, one, "big1").state == TransferState::Done);
+		CHECK(outcome(q, none, "missing").state == TransferState::Failed);
+		CHECK(outcome(q, empty, "f0").state == TransferState::Done);
+		CHECK(outcome(q, two, "big2").state == TransferState::Done);
 		CHECK(readFile(local("big1")) == pattern(kBig, 101));
 		CHECK(readFile(local("big2")) == pattern(kBig, 102));
+		CHECK(readFile(local("empty")).empty() && !fileExists(local("gone")));
+		CHECK(server.transferConnections() == before + 1);
+	}
+
+	section("an upload does not wait for a download");
+	{
+		server.addFolder({"in"}, kT0);
+		writeFile(local("between"), pattern(500, 11), kT0);
+		server.pauseDownloads(kBig / 3);
+		const std::uint32_t down = p->download({"dl", "big1"}, local("big1"));
+		CHECK(server.waitPaused(1));
+		CHECK(outcome(p, p->upload(local("between"), {"in"}), "between").state ==
+		      TransferState::Done);
+		CHECK(server.paused() == 1);
+		server.pauseDownloads(0);
+		server.release();
+		CHECK(outcome(p, down, "big1").state == TransferState::Done);
+	}
+
+	for (const auto how : {TestServer::Reuse::HangUp, TestServer::Reuse::Refuse}) {
+		section(how == TestServer::Reuse::HangUp ? "a server that hangs up after each transfer"
+		                                         : "a server that refuses a second transfer");
+		server.setReuse(how);
+		Probe q;
+		login(q, options(server, "Patient"));
+		std::vector<std::uint32_t> ids;
+		for (int i = 0; i < 5; i++)
+			ids.push_back(q->download({"dl", "f17"}, local("shot" + std::to_string(i))));
+		for (int i = 0; i < 5; i++) {
+			CHECK(outcome(q, ids[i], "f17").state == TransferState::Done);
+			CHECK(readFile(local("shot" + std::to_string(i))) == pattern(17, 5));
+		}
+		server.setReuse(TestServer::Reuse::Serve);
+	}
+
+	section("no more than 25 connections in a short time");
+	{
+		server.setReuse(TestServer::Reuse::HangUp);
+		Probe q;
+		login(q, options(server, "Many"));
+		const int before = server.transferConnections();
+		std::vector<std::uint32_t> ids;
+		for (int i = 0; i < 26; i++)
+			ids.push_back(q->download({"dl", "f17"}, local("many" + std::to_string(i))));
+		for (int i = 0; i < 25; i++)
+			CHECK(outcome(q, ids[i], "f17").state == TransferState::Done);
+		q.settle(300);
+		CHECK(server.transferConnections() == before + 25);
+		q->cancelTransfer(ids[25]);
+		CHECK(outcome(q, ids[25], "f17").state == TransferState::Cancelled);
+		server.setReuse(TestServer::Reuse::Serve);
+	}
+
+	section("a server that leaves out the frame of the resource fork");
+	{
+		server.setNoForkFrame(true);
+		Probe q;
+		login(q, options(server, "Forkless"));
+		CHECK(outcome(q, q->download({"dl", "f17"}, local("nofork")), "f17").state ==
+		      TransferState::Done);
+		CHECK(readFile(local("nofork")) == pattern(17, 5));
+		// The file is whole and stays, even if the session ends before that.
+		const std::uint32_t id = q->download({"dl", "f65537"}, local("nofork2"));
+		q.next<TransferProgress>([&](const auto &t) { return t.id == id && t.done == 65537; });
+		q->disconnect();
+		CHECK(outcome(q, id, "f65537").state == TransferState::Done);
+		CHECK(readFile(local("nofork2")) == pattern(65537, 7));
+		server.setNoForkFrame(false);
+	}
+
+	section("a file with a resource fork");
+	{
+		server.addForkedFile({"dl", "forked"}, pattern(70000, 7), pattern(3000, 8), kT0 + 5);
+		const std::string file = local("forked");
+		CHECK(outcome(p, p->download({"dl", "forked"}, file), "forked").state ==
+		      TransferState::Done);
+		CHECK(readFile(file) == pattern(70000, 7) && modifiedOf(file) == kT0 + 5);
+#ifdef __APPLE__
+		CHECK(readFile(file + "/..namedfork/rsrc") == pattern(3000, 8));
+#endif
+		CHECK(outcome(p, p->download({"dl", "f17"}, keep), "f17").state == TransferState::Done);
+	}
+
+	section("a port of its own for transfers");
+	{
+		server.announcePort(server.transferPort());
+		Probe q;
+		login(q, options(server, "Porter"));
+		CHECK(server.transfersAtPort() == 0);
+		CHECK(outcome(q, q->download({"dl", "f17"}, local("port")), "f17").state ==
+		      TransferState::Done);
+		CHECK(server.transfersAtPort() == 1);
+		server.announcePort(1); // nothing listens there
+		Probe r;
+		login(r, options(server, "Stranded"));
+		CHECK(outcome(r, r->download({"dl", "f17"}, local("port2")), "f17").state ==
+		      TransferState::Done);
+		CHECK(server.transfersAtPort() == 1);
+		server.announcePort(0);
 	}
 
 	section("a name that is not UTF-8");
@@ -973,6 +1087,27 @@ void testUploads()
 		CHECK(hasEntry(listingOf(p, {}), "u16.bin", false));
 	}
 
+	section("a folder is listed once for a queue of uploads");
+	{
+		const int before = server.requests(proto::op::kGetFileList);
+		std::vector<std::uint32_t> ids;
+		server.pauseUploads(true);
+		for (int i = 0; i < 6; i++) {
+			const std::string name = "batch" + std::to_string(i);
+			writeFile(local(name), pattern(100, 305), kT0);
+			ids.push_back(p->upload(local(name), up));
+		}
+		CHECK(server.waitPaused(1));
+		p.settle(20);
+		server.pauseUploads(false);
+		server.release();
+		for (int i = 0; i < 6; i++)
+			CHECK(outcome(p, ids[i], "batch" + std::to_string(i)).state == TransferState::Done);
+		CHECK(hasEntry(listingOf(p, up), "batch5", false));
+		p.settle(100);
+		CHECK(server.requests(proto::op::kGetFileList) == before + 1);
+	}
+
 	section("upload resumed");
 	{
 		const Bytes data = pattern(300001, 300);
@@ -983,7 +1118,7 @@ void testUploads()
 		CHECK(t.state == TransferState::Done && t.done == data.size());
 		const auto stored = server.upload({"up", "resume.bin"});
 		CHECK(stored && stored->data == data);
-		CHECK(stored->offset == held && stored->frameLength == data.size() - held);
+		CHECK(stored->offset == 98304 && stored->frameLength == data.size() - 98304);
 		CHECK(hasEntry(listingOf(p, up), "resume.bin", false));
 	}
 	{
@@ -994,6 +1129,15 @@ void testUploads()
 		CHECK(t.state == TransferState::Done && t.done == data.size());
 		const auto stored = server.upload({"up", "whole.bin"});
 		CHECK(stored && stored->data == data && stored->frameLength == 0);
+	}
+
+	{
+		const Bytes data = pattern(5000, 306);
+		server.addPartial({"up", "longer.bin"}, pattern(6000, 307));
+		writeFile(local("longer.bin"), data, kT0);
+		const TransferProgress t = outcome(p, p->upload(local("longer.bin"), up), "longer.bin");
+		CHECK(t.state == TransferState::Failed && !t.error.empty());
+		CHECK(!server.upload({"up", "longer.bin"}));
 	}
 
 	section("uploads that fail");

@@ -108,7 +108,8 @@ struct TransferProgress {
 	std::uint64_t total = 0;
 	bool upload = false;
 	TransferState state = TransferState::Active;
-	std::string error; // set when state is Failed
+	bool waiting = false; // for its turn, or for the login
+	std::string error;    // set when state is Failed
 };
 
 struct NewsGroupList {

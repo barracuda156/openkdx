@@ -29,6 +29,15 @@ void setNonBlocking(int fd)
 
 } // namespace
 
+Address withPort(Address address, std::uint16_t port)
+{
+	if (address.addr.ss_family == AF_INET6)
+		reinterpret_cast<sockaddr_in6 &>(address.addr).sin6_port = htons(port);
+	else
+		reinterpret_cast<sockaddr_in &>(address.addr).sin_port = htons(port);
+	return address;
+}
+
 std::vector<Address> resolveHost(const std::string &host, std::uint16_t port, std::string &error)
 {
 	addrinfo hints{};

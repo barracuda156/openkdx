@@ -71,6 +71,7 @@ constexpr ErrorName kErrorNames[] = {
     {4, 119, "Banned for flooding"},
     {5, 101, "Failed to open sound output"},
     {5, 102, "Failed to open sound input"},
+    {100, 3, "The server allows only one download at a time"},
 };
 
 } // namespace
@@ -186,7 +187,9 @@ std::optional<ServerInfo> parseServerInfo(View payload)
 	const std::uint8_t *p = payload.data();
 	ServerInfo info;
 	std::memcpy(info.transferKey.data(), p, info.transferKey.size());
-	info.userId = loadBe64(p + 0x20);
+	const std::uint32_t port = loadBe32(p + 0x20);
+	info.transferPort = port <= 0xffff ? static_cast<std::uint16_t>(port) : 0;
+	info.userId = loadBe32(p + 0x24);
 	info.version = loadBe16(p + 0x28);
 
 	std::string *const strings[] = {&info.name, &info.description, &info.hostname};

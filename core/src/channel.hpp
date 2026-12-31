@@ -17,6 +17,9 @@ struct Address {
 	socklen_t len = 0;
 };
 
+// The same host at another port.
+Address withPort(Address address, std::uint16_t port);
+
 // Looks a host up. It blocks, so it belongs on a thread of its own.
 std::vector<Address> resolveHost(const std::string &host, std::uint16_t port, std::string &error);
 

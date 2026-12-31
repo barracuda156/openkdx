@@ -1,7 +1,3 @@
-#ifndef _FILE_OFFSET_BITS
-#define _FILE_OFFSET_BITS 64
-#endif
-
 #include "transfer.hpp"
 
 #include "files.hpp"
@@ -24,15 +20,47 @@ namespace {
 constexpr std::size_t kFileChunk = 64 * 1024;
 constexpr std::size_t kSendWindow = 256 * 1024;
 constexpr std::uint32_t kControlFrameMax = 4096;
-constexpr std::uint64_t kFrameMax = 0xFFFFFFFFu;
 constexpr auto kOpenTimeout = std::chrono::seconds(30);
+constexpr auto kReuseTimeout = std::chrono::seconds(15);
 constexpr auto kIdleTimeout = std::chrono::seconds(60);
+constexpr auto kForkGrace = std::chrono::seconds(3);
 constexpr auto kProgressInterval = std::chrono::milliseconds(100);
 
 std::string baseName(const std::string &file)
 {
 	const std::size_t slash = file.rfind('/');
 	return slash == std::string::npos ? file : file.substr(slash + 1);
+}
+
+#ifdef __APPLE__
+constexpr bool kHasForks = true;
+#else
+constexpr bool kHasForks = false;
+#endif
+
+int openFork(const std::string &file)
+{
+	return open((file + "/..namedfork/rsrc").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+}
+
+bool writeAll(int file, const std::uint8_t *data, std::size_t size)
+{
+	while (size) {
+		const ssize_t n = write(file, data, size);
+		if (n == -1 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return false;
+		data += n;
+		size -= static_cast<std::size_t>(n);
+	}
+	return true;
+}
+
+// How a server may word that it serves one transfer for each connection.
+bool oneRequestOnly(const proto::ErrorReply &reply)
+{
+	return reply.major == 1 && (reply.minor == 3 || reply.minor == 4);
 }
 
 } // namespace
@@ -65,8 +93,8 @@ Transfer::Transfer(const Request &request, EventQueue &events)
 	}
 	total_ = static_cast<std::uint64_t>(st.st_size);
 	modified_ = static_cast<std::int64_t>(st.st_mtime);
-	if (total_ > kFrameMax) {
-		finish(TransferState::Failed, "files of 4 GB and more cannot be sent yet");
+	if (total_ > kFrameLengthMax) {
+		finish(TransferState::Failed, "the file is too large for the protocol");
 		return;
 	}
 	emit(TransferState::Active);
@@ -74,8 +102,7 @@ Transfer::Transfer(const Request &request, EventQueue &events)
 
 Transfer::~Transfer()
 {
-	if (!finished_)
-		finish(TransferState::Cancelled, "");
+	cancel();
 }
 
 void Transfer::emit(TransferState state, const std::string &error)
@@ -87,6 +114,7 @@ void Transfer::emit(TransferState state, const std::string &error)
 	p.total = total_;
 	p.upload = request_.upload;
 	p.state = state;
+	p.waiting = state == TransferState::Active && !channel_;
 	p.error = error;
 	events_.push(std::move(p));
 	lastEmit_ = Clock::now();
@@ -97,6 +125,10 @@ void Transfer::closeFile()
 	if (file_ != -1) {
 		close(file_);
 		file_ = -1;
+	}
+	if (forkFile_ != -1) {
+		close(forkFile_);
+		forkFile_ = -1;
 	}
 }
 
@@ -109,30 +141,46 @@ void Transfer::finish(TransferState state, std::string error)
 	closeFile();
 	if (partCreated_ && !succeeded_)
 		unlink(partFile_.c_str());
-	channel_.reset();
+	if (!lineGood_)
+		channel_.reset();
 	emit(state, error);
+}
+
+std::unique_ptr<Channel> Transfer::takeChannel()
+{
+	const bool usable = finished_ && channel_ && channel_->status() == Channel::Status::Open &&
+	                    !channel_->link().midFrame();
+	return usable ? std::move(channel_) : nullptr;
 }
 
 void Transfer::cancel()
 {
-	finish(TransferState::Cancelled, "");
+	if (finished_)
+		return;
+	if (step_ == Step::Fork)
+		complete();
+	else
+		finish(TransferState::Cancelled, "");
 }
 
 void Transfer::fail(std::string why)
 {
-	finish(TransferState::Failed, std::move(why));
+	if (finished_)
+		return;
+	if (step_ == Step::Fork)
+		complete();
+	else
+		finish(TransferState::Failed, std::move(why));
 }
 
-void Transfer::start(const Address &server, const MasterKey &key, std::uint32_t userId)
+void Transfer::start(std::unique_ptr<Channel> channel, bool reused)
 {
-	if (finished_ || started_)
+	if (finished_ || channel_)
 		return;
-	started_ = true;
+	channel_ = std::move(channel);
+	reused_ = reused;
 	step_ = Step::Opening;
-	hs::OpenerSpec spec;
-	spec.userId = userId;
-	spec.demand = hs::kDemandTransfer;
-	channel_ = std::make_unique<Channel>(std::vector<Address>{server}, key, spec);
+	emit(TransferState::Active);
 	afterIo();
 }
 
@@ -154,17 +202,22 @@ void Transfer::onWritable()
 
 void Transfer::onTick(Clock::time_point now)
 {
-	if (finished_)
+	if (finished_ || !channel_)
 		return;
-	if (!channel_) {
-		if (now - created_ > kOpenTimeout)
-			fail("the server did not say how to open a transfer");
+	channel_->onTick(now);
+	if (channel_->status() == Channel::Status::Failed) {
+		afterIo();
 		return;
 	}
 	const auto quiet = now - channel_->lastActivity();
 	if (channel_->status() != Channel::Status::Open) {
 		if (quiet > kOpenTimeout)
 			fail("the server did not answer");
+	} else if (step_ == Step::Fork) {
+		if (forkSize_ == 0 ? quiet > kForkGrace : quiet > kIdleTimeout)
+			complete();
+	} else if (quiet > kReuseTimeout && leaveDeadLine()) {
+		return;
 	} else if (quiet > kIdleTimeout) {
 		fail("the transfer stalled");
 	}
@@ -175,12 +228,15 @@ void Transfer::afterIo()
 {
 	if (finished_)
 		return;
-	if (!sinkError_.empty()) {
-		fail(sinkError_);
-		return;
-	}
 	if (completeNow_) {
 		complete();
+		return;
+	}
+	const bool broken = !sinkError_.empty() || channel_->status() == Channel::Status::Failed;
+	if (broken && leaveDeadLine())
+		return;
+	if (!sinkError_.empty()) {
+		fail(sinkError_);
 		return;
 	}
 	switch (channel_->status()) {
@@ -204,6 +260,16 @@ void Transfer::afterIo()
 		pumpUpload();
 }
 
+bool Transfer::leaveDeadLine()
+{
+	if (!reused_ || answered_ || step_ != Step::AwaitReply)
+		return false;
+	sinkError_.clear();
+	channel_.reset();
+	step_ = Step::Waiting;
+	return true;
+}
+
 void Transfer::onOpen()
 {
 	std::optional<Bytes> payload;
@@ -217,10 +283,11 @@ void Transfer::onOpen()
 		payload = proto::buildUploadRequest(up);
 		type = proto::op::kUpload;
 	} else {
-		payload = proto::buildDownloadRequest(request_.remote, false);
+		payload = proto::buildDownloadRequest(request_.remote, false, kHasForks);
 		type = proto::op::kDownload;
 	}
 	if (!payload) {
+		lineGood_ = true;
 		fail("the name is too long for the protocol");
 		return;
 	}
@@ -232,15 +299,27 @@ bool Transfer::frameHeader(const FrameHeader &header)
 {
 	header_ = header;
 	small_.clear();
-	dataFrame_ = header.type == proto::op::kDownloadData && !request_.upload &&
-	             step_ == Step::Data && header.length != 0;
-	if (dataFrame_) {
+	body_ = Body::Control;
+	if (step_ == Step::Fork) {
+		if (header.type == proto::op::kDownloadData && header.length <= forkSize_) {
+			body_ = Body::Fork;
+			return true;
+		}
+		completeNow_ = true;
+		return false;
+	}
+	if (header.type == proto::op::kDownloadData && !request_.upload && step_ == Step::Data) {
+		body_ = Body::Data;
 		if (header.ref != replyRef_) {
 			sinkError_ = "the server sent data for another transfer";
 			return false;
 		}
 		if (header.length > total_ - done_) {
 			sinkError_ = "the server sent more than the file it announced";
+			return false;
+		}
+		if (header.length == 0 && done_ != total_) {
+			sinkError_ = "the server sent less than the file it announced";
 			return false;
 		}
 		return true;
@@ -255,29 +334,54 @@ bool Transfer::frameHeader(const FrameHeader &header)
 
 bool Transfer::frameBody(const std::uint8_t *data, std::size_t size, bool last)
 {
-	if (!dataFrame_) {
+	switch (body_) {
+	case Body::Control:
 		small_.insert(small_.end(), data, data + size);
 		if (last)
 			onControlFrame();
-		return sinkError_.empty();
-	}
-	while (size) {
-		const ssize_t n = write(file_, data, size);
-		if (n == -1 && errno == EINTR)
-			continue;
-		if (n <= 0) {
+		return sinkError_.empty() || lineGood_;
+	case Body::Data:
+		if (!writeAll(file_, data, size)) {
 			sinkError_ = std::string("cannot write the local file: ") + std::strerror(errno);
 			return false;
 		}
-		data += n;
-		size -= static_cast<std::size_t>(n);
-		done_ += static_cast<std::uint64_t>(n);
+		done_ += size;
+		if (last && done_ == total_)
+			onDataEnd();
+		else if (Clock::now() - lastEmit_ >= kProgressInterval)
+			emit(TransferState::Active);
+		return true;
+	case Body::Fork:
+		if (forkFile_ != -1 && !writeAll(forkFile_, data, size))
+			dropFork();
+		forkDone_ += size;
+		if (last) {
+			lineGood_ = true;
+			completeNow_ = true;
+		}
+		return true;
 	}
-	if (done_ == total_)
-		completeNow_ = true;
-	else if (Clock::now() - lastEmit_ >= kProgressInterval)
-		emit(TransferState::Active);
-	return true;
+	return false;
+}
+
+// The resource fork follows in a frame of its own, empty if there is none.
+void Transfer::onDataEnd()
+{
+	step_ = Step::Fork;
+	emit(TransferState::Active);
+	if (!kHasForks || forkSize_ == 0)
+		return;
+	forkFile_ = openFork(partFile_);
+	if (forkFile_ != -1)
+		fcntl(forkFile_, F_SETFD, FD_CLOEXEC);
+}
+
+void Transfer::dropFork()
+{
+	const int cut = ftruncate(forkFile_, 0);
+	static_cast<void>(cut); // nothing more to be done about it
+	close(forkFile_);
+	forkFile_ = -1;
 }
 
 void Transfer::onControlFrame()
@@ -287,26 +391,29 @@ void Transfer::onControlFrame()
 		const auto reply = proto::parseError(payload);
 		if (!reply)
 			sinkError_ = "the server sent a malformed answer";
-		else if (!reply->ok())
+		else if (!reply->ok()) {
 			sinkError_ = reply->message();
+			answered_ = !oneRequestOnly(*reply);
+			lineGood_ = answered_ && step_ == Step::AwaitReply;
+		}
 		return;
 	}
 	if (step_ == Step::AwaitReply && !request_.upload &&
 	    header_.type == proto::op::kDownloadReply) {
+		answered_ = true;
 		onDownloadReply();
 		return;
 	}
 	if (step_ == Step::AwaitReply && request_.upload && header_.type == proto::op::kUploadReady) {
+		answered_ = true;
 		onUploadReady();
 		return;
 	}
 	if (step_ == Step::AwaitDone && header_.type == proto::op::kUploadDone) {
+		lineGood_ = true;
 		completeNow_ = true;
 		return;
 	}
-	// The empty frame that ends a download.
-	if (step_ == Step::Data && header_.type == proto::op::kDownloadData)
-		return;
 	sinkError_ = "the server sent an unexpected message (type " + std::to_string(header_.type) +
 	             ")";
 }
@@ -318,11 +425,12 @@ void Transfer::onDownloadReply()
 		sinkError_ = "the server sent a malformed answer";
 		return;
 	}
-	if (reply->size > kFrameMax) {
-		sinkError_ = "files of 4 GB and more cannot be fetched yet";
+	if (reply->size > kFrameLengthMax || reply->forkSize > kFrameLengthMax) {
+		sinkError_ = "the server sent a malformed answer";
 		return;
 	}
 	total_ = reply->size;
+	forkSize_ = reply->forkSize;
 	modified_ = kdxToUnixSeconds(reply->modified);
 	replyRef_ = header_.ref;
 	file_ = open(partFile_.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -333,10 +441,7 @@ void Transfer::onDownloadReply()
 	fcntl(file_, F_SETFD, FD_CLOEXEC);
 	partCreated_ = true;
 	step_ = Step::Data;
-	if (total_ == 0)
-		completeNow_ = true;
-	else
-		emit(TransferState::Active);
+	emit(TransferState::Active);
 }
 
 void Transfer::onUploadReady()
@@ -346,7 +451,13 @@ void Transfer::onUploadReady()
 		sinkError_ = "the server sent a malformed answer";
 		return;
 	}
-	const std::uint64_t offset = std::min(*held, total_);
+	if (*held > total_) {
+		sinkError_ = "the server holds a longer unfinished file of this name; delete " + name_ +
+		             ".prt there first";
+		return;
+	}
+	// Both sides go on from a whole unit, unless nothing is missing.
+	const std::uint64_t offset = *held == total_ ? total_ : *held - *held % proto::kResumeUnit;
 	if (lseek(file_, static_cast<off_t>(offset), SEEK_SET) == -1) {
 		sinkError_ = std::string("cannot read the local file: ") + std::strerror(errno);
 		return;
@@ -392,9 +503,12 @@ void Transfer::pumpUpload()
 void Transfer::complete()
 {
 	if (!request_.upload) {
+		if (forkFile_ != -1 && forkDone_ != forkSize_)
+			dropFork();
 		closeFile();
 		if (std::rename(partFile_.c_str(), request_.localFile.c_str()) != 0) {
-			fail(std::string("cannot write the local file: ") + std::strerror(errno));
+			finish(TransferState::Failed,
+			       std::string("cannot write the local file: ") + std::strerror(errno));
 			return;
 		}
 		partCreated_ = false;

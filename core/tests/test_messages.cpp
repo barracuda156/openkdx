@@ -387,14 +387,17 @@ void departedVectors()
 	CHECK(!parseUserDeparted(Bytes()));
 }
 
-void checkServerInfo(const Bytes &payload, const Bytes &key, std::uint64_t userId,
+// The vectors have the port for transfers and the user id as one number.
+void checkServerInfo(const Bytes &payload, const Bytes &key, std::uint64_t portAndId,
                      std::uint64_t version, const std::string &name, const std::string &description,
                      const std::string &host)
 {
 	const auto info = parseServerInfo(payload);
 	CHECK(info);
 	CHECK(key.size() == 32 && std::equal(key.begin(), key.end(), info->transferKey.begin()));
-	CHECK(info->userId == userId);
+	CHECK(info->userId == static_cast<std::uint32_t>(portAndId));
+	const std::uint64_t port = portAndId >> 32;
+	CHECK(info->transferPort == (port <= 0xffff ? port : 0));
 	CHECK(info->version == version);
 	CHECK(info->name == name.substr(0, 255));
 	CHECK(info->description == description.substr(0, 255));
@@ -420,6 +423,18 @@ void serverInfoVectors()
 		                num(field(f, 3)), text(field(f, 4)), text(field(f, 5)),
 		                text(field(f, 6)));
 	}
+}
+
+// As the original server sends it with a file transfer port set.
+void serverInfoPort()
+{
+	at("server info with a transfer port");
+	Bytes payload(0x4c, 0);
+	payload[0x22] = 0x29;
+	payload[0x23] = 0xfe;
+	payload[0x27] = 6;
+	const auto info = parseServerInfo(payload);
+	CHECK(info && info->transferPort == 10750 && info->userId == 6);
 }
 
 void greetingVectors()
@@ -702,6 +717,7 @@ int main()
 	userRecordRefusals();
 	departedVectors();
 	serverInfoVectors();
+	serverInfoPort();
 	greetingVectors();
 	joinLeaveVectors();
 	chatWindowVectors();

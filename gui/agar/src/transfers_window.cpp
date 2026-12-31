@@ -62,7 +62,7 @@ std::string TransfersWindow::statusOf(const Transfer &t, Clock::time_point now) 
 	const kdx::TransferProgress &p = t.progress;
 	switch (p.state) {
 	case TransferState::Active: {
-		if (p.done == 0)
+		if (p.waiting || p.done == 0)
 			return "Waiting...";
 		std::string s = p.upload ? "Uploading. " : "Downloading. ";
 		double recent = -1;
@@ -107,6 +107,11 @@ void TransfersWindow::apply(const kdx::TransferProgress &progress, const std::st
 		t.samples.push_back({now, 0});
 		transfers_.push_back(std::move(t));
 		it = transfers_.end() - 1;
+	}
+	// The time in the queue does not count.
+	if (!added && it->progress.waiting && !progress.waiting) {
+		it->started = now;
+		it->samples.assign(1, {now, progress.done});
 	}
 	const bool changedState = added || it->progress.state != progress.state;
 	it->progress = progress;
