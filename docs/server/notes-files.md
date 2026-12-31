@@ -27,7 +27,9 @@ Nothing but the shared folder itself, and two kinds of hidden item in it:
   cut at a character boundary to stay within 255 bytes).
 - A partial upload, in the destination folder: `.` + name + `.kdxpart`, or
   `.` + the SHA-1 of the name in hex + `.kdxpart` when that would pass 255
-  bytes.
+  bytes. A later attempt goes on from its size rounded down to a multiple of
+  4096. The file is cut to that and the 416 says so, which suits both a client
+  that rounds and one that does not.
 
 ## Paths and names
 
@@ -207,6 +209,4 @@ tested on 10.6.8 PowerPC with the unit tests and `kdx-cli` only.
   24-byte header, which the original drops silently, and for one whose path
   does not parse, which it refuses with a type-1 (§7.4). To tell them apart,
   check the length before calling it.
-- Files of 4 GiB and more are not refused here; kadex refuses them before the
-  413.
 - `Share` owns no descriptors: the caller closes the ones it is given.

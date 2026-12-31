@@ -74,16 +74,17 @@ to add accounts. `kdx-cli --help` lists its commands.
 - After that, messages travel in frames enciphered with standard Twofish under
   that 256-bit key. This keeps out a casual observer and no more: there is no
   integrity check and equal blocks look equal.
-- Servers listen on TCP port 10700, trackers on 10800. Each file transfer has
-  a connection of its own.
+- Servers listen on TCP port 10700, trackers on 10800. Files travel over a
+  second connection.
 
 [docs/protocol.md](docs/protocol.md) has the details and
 [docs/commands.md](docs/commands.md) the names of the 164 message types.
 
-The kadex project has the most complete description of the protocol, and this
-code owes much to it. It is not the last word, though: where kadex and the
-original programs disagree, openkdx follows the original programs. Differences
-found so far, against kadex of December 2026:
+The kadex project has a very complete description of the protocol, and this
+code owes much to it. [scottanderson/kdx](https://github.com/scottanderson/kdx)
+is a second one, made independently. Neither is the last word, though: where
+they and the original programs disagree, openkdx follows the original programs.
+Differences found so far, against kadex of December 2026:
 
 - The original server answers the listing of an empty folder with an empty
   message. kadex's server sends a count of zero, and its own parser takes the
@@ -93,6 +94,12 @@ found so far, against kadex of December 2026:
 - An alias to a file is a file. kadex takes it for a folder.
 - kadex's server sends a folder listing nobody asked for after every change to
   a folder; the original does not.
+- The length of a frame has 48 bits, so a file can be larger than 4 GB. kadex
+  reads 32 and refuses such files.
+- An interrupted upload goes on from a multiple of 4096 bytes. kadex goes on
+  from the exact size, which the original server does not accept.
+- Server Info names a port for transfers in front of the user id. kadex reads
+  both as one number.
 - The date in a tracker's list appears to be the time since which a server has
   been listed; kadex reads it as the last registration.
 

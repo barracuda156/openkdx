@@ -53,14 +53,31 @@ Things a caller should know:
   complete and removed when it fails. A caller that builds the local path from
   a remote name must pass the name through `localFileName()`; a server can
   send any bytes as a name.
-- After a folder change or an upload succeeds, the core lists the affected
-  folder again, so a `DirListing` arrives that nobody asked for.
-- A transfer asked for before the server's `ServerInfo` has arrived waits for
-  it. Transfers end when the session ends.
+- Names in listings, and so in paths, are the bytes that the server sent. Only
+  they name the item to it. For display pass them through `displayName()`,
+  which reads what is not UTF-8 as Latin-1. The name in a `TransferProgress` is
+  for display already.
+- After a folder change succeeds the core lists the affected folder again, so a
+  `DirListing` arrives that nobody asked for. After uploads it does so when no
+  more are waiting for the same folder, and every 30 seconds until then.
+- There is one queue for downloads and one for uploads, as in the original
+  client, and each runs one transfer at a time in the order they were asked
+  for. Until its turn comes a transfer reports `waiting`; so does one asked for
+  before the server's `ServerInfo` has arrived. Transfers end when the session
+  ends.
+- Servers limit connections (see [protocol.md](protocol.md)), so a transfer
+  uses the connection of an earlier one when there is one. It is kept for 30
+  seconds and replaced when the server has closed it or serves only one
+  transfer on each. After 25 new connections within five minutes the next
+  transfer waits. Cancelling a transfer that runs costs a connection.
+- On a Mac the core asks for the resource fork of a file and saves it with the
+  file. When the fork does not arrive whole or cannot be written, the file is
+  kept without it. Elsewhere forks are not asked for. Uploads send the data
+  fork only.
 - `Disconnected` with an empty reason answers `disconnect()`. Any other reason
   is a sentence that can be shown to the user.
-- Text in events is UTF-8 with `\n` as the only line ending. Text from old
-  clients that is not UTF-8 is read as Latin-1.
+- All other text in events is UTF-8 with `\n` as the only line ending. Text from
+  old clients that is not UTF-8 is read as Latin-1.
 - The welcome text is the `Greeting` event, sent by the servers that have
   one soon after the login. It is not a chat line.
 - `getInfo()` is answered by one `FileInfo`, which carries an error text when
@@ -142,7 +159,7 @@ nothing but `libSystem`.
   recorded from the original client.
 - `test_client` runs the client against a small server inside the test
   (`test_server.hpp`): logins and refusals, two clients talking, listings,
-  folder changes, transfers of many sizes with cancelling, resuming and
+  folder changes, transfers of many sizes with queues, cancelling, resuming and
   failures, news, a tracker, and servers that misbehave.
 - `kdx-cli` (`core/tools`) is a command-line client for tests against real
   servers; `kdx-cli --help` lists its commands. With `KDX_TRACE=1` in the
@@ -160,6 +177,15 @@ info, aliases, user icons) on 2026-12-27:
 | the client's nine tests | pass; all but `test_tracker` also under the address, undefined-behaviour and thread sanitizers | pass | all but `test_tracker` run, pass |
 | original server 1.620 (guest and account) | all commands above, files of 0 B to 5 MB identical both ways | not run | not run |
 | kadex's server | not run | `live-test.sh` passes, 20 MB both ways | `live-test.sh` passes, 20 MB both ways |
+
+The transfers were rewritten on 2026-12-31 and tested again. On Linux the tests
+pass, those of the client and of the server's engine also under the three
+sanitizers; on the G5 the tests, `live-test.sh`, `server-test.sh` and the
+scripts of the GUI pass, and a file of 4,294,972,296 bytes went through
+`openkdxd` both ways unchanged. With the original server 1.620: 60 uploads and
+40 downloads in one queue each, both queues at once, resumed uploads, names
+that are not UTF-8, and a separate port for transfers. The G4 was not used for
+this.
 
 The G4 ran the programs built on the G5. With the server on the same single
 1.42 GHz processor a 20 MB file moves at 6 to 7 MB/s in either direction;
@@ -184,9 +210,18 @@ hand against the original server).
   starts over.
 - A move makes the core list two folders, so two `DirListing` events follow
   one command.
-- Files of 4 GB and more are refused in both directions: one frame cannot
-  declare their length, and what the original server does then is known only
-  from kadex's notes.
+- Resource forks are not uploaded: the original Linux server hangs up on them,
+  and what a Mac server does has not been tried. Downloading them has met only
+  our own test server, which follows our reading of the 412. The type and the
+  creator of a file are not carried over in either direction.
+- The client does not resume downloads.
+- An upload cannot get past an unfinished file on the server that is longer
+  than the one being sent. The original server would keep the longer one and
+  report success, so the core gives up instead.
+- An upload to kadex's server that broke off cannot be finished unless the
+  server holds a multiple of 4096 bytes. It counts from the exact size, takes
+  what we send for too much, hangs up and keeps the unfinished file, every time.
+  The original does not accept the exact size.
 - The user's own colours and icon cannot be set; every login sends black on
   amber and the core's default icon.
 
@@ -223,8 +258,20 @@ means its state of December 2026 (commit b90d79c).
     column is headed "Date Online". The core calls it `online`.
   - The core does not send its ping to a tracker; nothing shows that the
     original does, and a tracker owes us no answer to it.
-- An upload is one data frame and then an empty one. For an empty file that
-  is two empty frames; with one, the original server never confirms.
+- The length in a frame header has 48 bits. Checked with a sparse file of
+  4,294,972,296 bytes on the original server 1.620: one 414 declares that
+  length and carries all of it. kadex reads 32 bits and concludes that the
+  server cuts the length off.
+- The frame after the data of a download or an upload belongs to the resource
+  fork; it is empty on Linux. kadex takes it for an end marker. The core
+  finishes a download without it when a server does not send it within three
+  seconds.
+- Resuming, refusals on a kept connection, the port for transfers in the 105
+  and the limits on connections and downloads were checked on 2026-12-31
+  against the same server; [protocol.md](protocol.md) has the rules. The
+  pointers to most of them came from
+  [scottanderson/kdx](https://github.com/scottanderson/kdx), a description of
+  the protocol made independently of kadex.
 - A private message to a user who is not there is refused with error 1/12.
 - The answer to Get Info (410) differs between the two servers. The original
   server puts eight bytes before the record of a file list and no padding

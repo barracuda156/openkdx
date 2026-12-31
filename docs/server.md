@@ -144,8 +144,8 @@ have is answered with 1/4, *Operation is unimplemented*.
 - Names from clients never become paths before they are checked: no
   separators, no `.` or `..`, nothing beginning with a dot, and the result
   must lie inside the shared folder unless `follow_outside_links` is set.
-- Files of 4 GB and more are refused in both directions, as the client
-  does: one frame cannot declare their length.
+- The resource fork of an upload is read and thrown away; downloads have none.
+  A download can start further on in the file, as with the original server.
 - The cipher of the protocol hides traffic from a casual observer and no
   more. A password's key is derived without salt, and the accounts file
   holds those keys: who reads it can log in as anybody. The file is mode

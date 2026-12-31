@@ -23,8 +23,9 @@ Integers are big-endian unless noted. `be32(x)` reads four bytes that way.
 | UDP 10800 | a server registering with a tracker (from kadex; not implemented here) |
 | TCP 10600 | client-to-client links of the original client (not implemented here) |
 
-A login keeps one connection open. Each transfer opens another to the same
-port. A connection to a tracker is made like a login, without a login name.
+A login keeps one connection open. Transfers use another, to the same port or
+to one that the server names in Server Info (105); the original server then
+takes transfers on both. A connection to a tracker is made like a login, without a login name.
 
 Every connection starts with a handshake of four messages and then carries
 frames in both directions.
@@ -118,12 +119,11 @@ connection's key.
 | reference | 32 | the sender's running number; a reply repeats its request's |
 | type | 32 | the message, see [commands.md](commands.md) |
 | counter | 16 | 1 in a reply, 0 otherwise |
-| (unknown) | 16 | zero in everything seen |
-| length | 32 | payload bytes without the padding |
+| length | 48 | payload bytes without the padding |
 
 Before it is enciphered the header is scrambled without a key. With
-`p0` the reference, `p1` the type, `p2` counter and unknown field together and
-`p3` the length:
+`p0` the reference, `p1` the type, `p2` the counter and the high 16 bits of the
+length together and `p3` its low 32 bits:
 
     w0 = ror(p1, 19) ^ 0x6e7dfd34
     w1 = rol(p2, 26) ^ 0xe152da04
@@ -143,7 +143,9 @@ look equal, and changed data is not detected.
 
 Payloads are fixed layouts, one for each type. Strings have their lengths in
 the fixed part and follow it. Text is UTF-8, or Latin-1 from some old clients;
-a line may end in CR. Times are milliseconds since 1900-01-01 UTC in 64 bits,
+a line may end in CR. The original Linux server sends the name of a file as the
+bytes it has on disk, whatever they are, and finds the file only by the same
+bytes. Times are milliseconds since 1900-01-01 UTC in 64 bits,
 0 for none.
 
 A type 1 message reports the outcome of a request: two 16-bit numbers, 0/0 for
@@ -170,8 +172,9 @@ The types come in groups:
 
 The client sends Set Identity (100) with its name, colours and icon, and joins
 the public chat (202, chat 1). The server sends the user list (101), Server
-Info (105) with the client's user id and the transfer key, and its welcome
-text (107) if it has one. A client that is idle sends a Ping (108) now and
+Info (105) and its welcome text (107) if it has one. A 105 starts with the
+transfer key (32 bytes), the port for transfers (32 bits, 0 for the port of
+the login) and the client's user id (32 bits). A client that is idle sends a Ping (108) now and
 then; this one does every two minutes.
 
 ### Transfers
@@ -180,17 +183,56 @@ On a connection opened with the user id and the transfer key:
 
 | Download | Upload |
 |---|---|
-| 412, the path | 415, the folder, name, size and dates |
-| 413, size and dates | 416, how many bytes the server already holds |
-| 414 frames with the data | 417, one frame with the rest of the file |
-| 414, empty | 417, empty |
+| 412, where to start and the path | 415, the folder, name, sizes and dates |
+| 413, sizes and dates | 416, how many bytes the server already holds |
+| 414 with the file | 417 with the rest of the file |
+| 414 with the resource fork | 417 with the resource fork |
 | | 418, done |
 
-An empty file takes two empty 417 frames; with one, the original server never
-confirms. One connection can carry several transfers one after another, with
+Sizes are 64 bits at the start of a 413 or 415: the file's, then the resource
+fork's. Each of the two frames is sent even when it is empty. The first 414
+repeats the reference of the request and has the counter 1; the second, and
+the 418, are frames of the server's own with the counter 0. The original server
+sends a file of any size in one frame, and hangs up on an upload split into
+more.
+
+The original Linux server has no resource forks. It takes a 415 that announces
+one as long as the frame for it is empty, and hangs up when it is not. How the
+servers for the Mac deal with forks has not been observed.
+
+**Resuming a download.** A 412 starts with two offsets of 64 bits, for the file
+and for the resource fork. The server rounds the first down to a multiple of
+4096 and sends the file from there; the 413 still gives the full size, and at
+or past the end the 414 is empty. kadex gives all ones for the second and calls
+it "whole file". We take it for "no fork wanted", since the server puts the same
+into its 416 and then takes no fork; no server with forks was there to confirm
+it.
+
+**Resuming an upload.** A 416 gives the size of the unfinished file as it is.
+When that is less than the size of the file, both sides go on from there
+rounded down to a multiple of 4096; otherwise nothing is left to send and both
+frames are empty. The original server hangs up when the length of the first
+frame is not what it expects from this. A file held that is longer than the one
+announced is kept at its own length and confirmed.
+
+**Several transfers.** One connection carries transfers one after another, with
 folder listings between them; the original client moves whole folders that way.
-A frame cannot declare 4 GB or more, and this implementation refuses files of
-that size.
+A request that is refused leaves the connection usable. A request during a
+transfer ends it.
+
+**Limits of the original server.** It takes few connections from one address:
+in a test the 31st in a short time was refused and the address blocked, for
+the login as well (error 4/119, "Banned for flooding"). According to
+[scottanderson/kdx](https://github.com/scottanderson/kdx) the numbers are 6 at
+a time and 30 in 300 seconds, and the block lasts an hour. A second download by
+the same user while one is running is refused with 100/3 when the file is over
+256 KB. The requests of a login are counted too, those on a transfer
+connection are not: a guest was warned about flooding at the 40th within two
+minutes, and the same source has a ban following soon after. The limits depend
+on the class of the account.
+
+By its manual, the original client keeps two queues for each server, one for
+downloads and one for uploads.
 
 ### Trackers
 
