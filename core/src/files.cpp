@@ -176,10 +176,11 @@ std::optional<Bytes> buildMove(const Names &destination, const Names &parent, co
 	return buildBlocks({&destination, &parent, &names});
 }
 
-std::optional<Bytes> buildDownloadRequest(const Names &path, bool plainBody)
+std::optional<Bytes> buildDownloadRequest(const Names &path, bool plainBody, bool withFork)
 {
 	Writer w(kDownloadHead);
-	w.setU64(0x08, ~static_cast<std::uint64_t>(0));
+	// Where to start in each fork.
+	w.setU64(0x08, withFork ? 0 : ~static_cast<std::uint64_t>(0));
 	w.setU8(kDownloadFlagOff, plainBody ? kDownloadFlagPlainBody : 0);
 	if (!appendPath(w, path))
 		return std::nullopt;
@@ -198,6 +199,7 @@ std::optional<DownloadReply> parseDownloadReply(View payload)
 
 	DownloadReply r;
 	r.size = loadBe64(p);
+	r.forkSize = loadBe64(p + 0x08);
 	r.created = loadBe64(p + 0x18);
 	r.modified = loadBe64(p + 0x20);
 	r.name = wireText(p + kDownloadReplyHead, nameLen);
@@ -218,6 +220,7 @@ std::optional<Bytes> buildUploadRequest(const UploadRequest &request)
 
 	Writer w(kUploadHead);
 	w.setU64(0x00, request.size);
+	w.setU64(0x08, request.forkSize);
 	w.setU64(0x18, request.created);
 	w.setU64(0x20, request.modified);
 	w.setU32(0x30, kKindFile);

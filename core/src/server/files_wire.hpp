@@ -13,6 +13,7 @@ namespace files {
 
 struct DownloadRequest {
 	proto::Names path;
+	std::uint64_t offset = 0; // where to start, as asked for
 	bool plainBody = false; // flag bit 0: the file's own cipher layer is asked for
 };
 

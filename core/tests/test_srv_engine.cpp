@@ -15,6 +15,7 @@
 #include <csignal>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -159,6 +160,8 @@ public:
 		}));
 		return out;
 	}
+	// Of the last frame of this type that arrived.
+	int counter(std::uint32_t type) const { return counters_.at(type); }
 	bool closed()
 	{
 		return until([this] { return channel_->status() == Channel::Status::Failed; });
@@ -167,6 +170,7 @@ public:
 	bool frameHeader(const FrameHeader &header) override
 	{
 		type_ = header.type;
+		counters_[type_] = header.counter;
 		body_.clear();
 		return true;
 	}
@@ -209,6 +213,7 @@ private:
 	std::unique_ptr<Channel> channel_;
 	std::uint32_t type_ = 0;
 	Bytes body_;
+	std::map<std::uint32_t, int> counters_;
 	std::deque<std::pair<std::uint32_t, Bytes>> frames_;
 };
 
@@ -533,11 +538,13 @@ struct Login {
 };
 
 // How much of the file the server holds; nothing if it refuses.
-std::optional<std::uint64_t> offer(Raw &transfer, const std::string &name, std::size_t size)
+std::optional<std::uint64_t> offer(Raw &transfer, const std::string &name, std::size_t size,
+                                   std::size_t forkSize = 0)
 {
 	proto::UploadRequest request;
 	request.name = name;
 	request.size = size;
+	request.forkSize = forkSize;
 	transfer.send(proto::op::kUpload, *proto::buildUploadRequest(request));
 	const auto answer = transfer.frame(proto::op::kUploadReady, proto::op::kError);
 	if (answer.first == proto::op::kError)
@@ -572,12 +579,27 @@ void testResume()
 		CHECK(SteadyClock::now() < deadline);
 		std::this_thread::sleep_for(std::chrono::milliseconds(20));
 	}
-	CHECK(held > 0 && held <= 100000);
+	CHECK(held > 0 && held <= 100000 && held % 4096 == 0);
 	t->link().beginFrame(proto::op::kUploadData, whole.size() - held);
 	t->link().addBody(whole.data() + held, whole.size() - held);
 	t->send(proto::op::kUploadData, Bytes());
 	t->frame(proto::op::kUploadDone);
+	CHECK(t->counter(proto::op::kUploadDone) == 0); // as the original sends it
 	CHECK(readFile(run.top + "/share/part") == whole);
+
+	section("a download that starts further on");
+	for (const std::uint64_t offset : {5000ull, 299999ull, 300000ull, 1ull << 40, ~0ull}) {
+		Bytes request = *proto::buildDownloadRequest({"part"}, false);
+		storeBe64(&request[0], offset);
+		t->send(proto::op::kDownload, request);
+		const auto reply = proto::parseDownloadReply(t->frame(proto::op::kDownloadReply));
+		CHECK(reply && reply->size == whole.size());
+		const std::size_t from =
+		    static_cast<std::size_t>(std::min<std::uint64_t>(offset - offset % 4096, whole.size()));
+		CHECK(t->frame(proto::op::kDownloadData) == Bytes(whole.begin() + from, whole.end()));
+		CHECK(t->frame(proto::op::kDownloadData).empty());
+		CHECK(t->counter(proto::op::kDownloadData) == 0);
+	}
 }
 
 // As the original client moves a folder.
@@ -605,6 +627,18 @@ void testFolderTransfer()
 	CHECK(!created("one"));
 	put("first", pattern(5000, 1));
 	put("empty", Bytes());
+	const auto putForked = [&](const std::string &name, const Bytes &data, std::size_t sent) {
+		CHECK(offer(t, name, data.size(), 100) == 0u);
+		t.link().beginFrame(proto::op::kUploadData, data.size());
+		t.link().addBody(data.data(), data.size());
+		t.send(proto::op::kUploadData, pattern(sent, 7));
+		t.frame(proto::op::kUploadDone);
+		CHECK(readFile(run.top + "/share/" + name) == data);
+	};
+	putForked("forked", pattern(5000, 4), 100);
+	putForked("forked empty", Bytes(), 100);
+	putForked("fork left out", pattern(5000, 5), 0);
+	putForked("fork left out empty", Bytes(), 0);
 	CHECK(!offer(t, "..", 10));
 	put("second", pattern(70000, 2));
 	CHECK(created("two"));

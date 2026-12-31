@@ -717,11 +717,12 @@ void uploads()
 	CHECK(share.open(error));
 
 	srv::UploadFile up;
-	CHECK(share.beginUpload({}, "up.bin", 10, up).ok());
+	const std::string first(5000, 'a'), rest(904, 'b');
+	CHECK(share.beginUpload({}, "up.bin", 5000, up).ok());
 	CHECK(up.held == 0 && up.fd >= 0 && up.target == realOf(at("root")) + "/up.bin");
 	CHECK(up.partial == realOf(at("root")) + "/.up.bin.kdxpart");
 	CHECK((::fcntl(up.fd, F_GETFD) & FD_CLOEXEC) != 0);
-	CHECK(::write(up.fd, "0123", 4) == 4);
+	CHECK(::write(up.fd, first.data(), first.size()) == 5000);
 	::close(up.fd);
 	share.abandonUpload(up);
 	std::vector<FileItem> items;
@@ -730,13 +731,14 @@ void uploads()
 	CHECK(same(share.openDownload({".up.bin.kdxpart"}, df), err::kNoFile));
 
 	srv::UploadFile again;
-	CHECK(share.beginUpload({}, "up.bin", 10, again).ok() && again.held == 4);
+	CHECK(share.beginUpload({}, "up.bin", 5000, again).ok() && again.held == 4096);
 	srv::UploadFile second;
-	CHECK(same(share.beginUpload({}, "up.bin", 10, second), err::kExists));
-	CHECK(::write(again.fd, "456789", 6) == 6);
+	CHECK(same(share.beginUpload({}, "up.bin", 5000, second), err::kExists));
+	CHECK(::write(again.fd, rest.data(), rest.size()) == 904);
 	::close(again.fd);
 	CHECK(share.finishUpload(again, 1000000000).ok());
-	CHECK(readFile(at("root/up.bin")) == "0123456789" && !exists(at("root/.up.bin.kdxpart")));
+	CHECK(readFile(at("root/up.bin")) == first.substr(0, 4096) + rest);
+	CHECK(!exists(at("root/.up.bin.kdxpart")));
 	struct stat st;
 	CHECK(::stat(at("root/up.bin").c_str(), &st) == 0 && st.st_mtime == 1000000000);
 	CHECK(same(share.finishUpload(again, 0), err::kInvalid));
@@ -769,8 +771,8 @@ void uploads()
 	CHECK(same(share.rename({"Docs"}, "Papers"), err::kDenied));
 	CHECK(same(share.finishUpload(big, 0), err::kInvalid));
 	CHECK(readFile(at("root/Docs/.big.bin.kdxpart")) == "abc" && !exists(at("root/Docs/big.bin")));
-	CHECK(share.beginUpload({"Docs"}, "big.bin", 5, big).ok() && big.held == 3);
-	CHECK(::write(big.fd, "de", 2) == 2);
+	CHECK(share.beginUpload({"Docs"}, "big.bin", 5, big).ok() && big.held == 0);
+	CHECK(::write(big.fd, "abcde", 5) == 5);
 	::close(big.fd);
 	CHECK(share.finishUpload(big, 0).ok() && readFile(at("root/Docs/big.bin")) == "abcde");
 	CHECK(share.move({"Empty"}, {}, {"Docs"}).ok());

@@ -1,3 +1,5 @@
+add_compile_definitions(_FILE_OFFSET_BITS=64)
+
 # The text both ends of a handshake quote from. It is compiled in.
 set(KDX_STORY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/data/story.bin" CACHE FILEPATH
 	"File holding the handshake story text")

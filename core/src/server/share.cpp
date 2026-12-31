@@ -662,10 +662,8 @@ ErrorCode Share::beginUpload(const Names &folder, const std::string &given, std:
 	}
 	if (ok) {
 		held = static_cast<std::uint64_t>(st.st_size);
-		if (held > size) {
-			ok = ::ftruncate(fd, 0) == 0;
-			held = 0;
-		}
+		held = held > size ? 0 : held - held % proto::kResumeUnit;
+		ok = ::ftruncate(fd, static_cast<off_t>(held)) == 0;
 	}
 	if (ok)
 		ok = ::lseek(fd, static_cast<off_t>(held), SEEK_SET) != static_cast<off_t>(-1);

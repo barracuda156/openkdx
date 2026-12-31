@@ -37,6 +37,8 @@ constexpr std::uint32_t kUploadDone = 418;
 using Names = std::vector<std::string>;
 
 constexpr std::size_t kNameMax = 255;
+// An upload goes on from a multiple of this, whatever the 416 says is held.
+constexpr std::uint64_t kResumeUnit = 0x1000;
 inline constexpr char kDefaultMime[] = "application/octet-stream";
 
 std::optional<Bytes> buildPath(const Names &path);
@@ -90,11 +92,14 @@ std::optional<Bytes> buildMoveToTrash(const Names &parent, const Names &names);
 std::optional<Bytes> buildMove(const Names &destination, const Names &parent, const Names &names);
 
 // 412. path names the file. With plainBody the server undoes the cipher on
-// the file data before framing it.
-std::optional<Bytes> buildDownloadRequest(const Names &path, bool plainBody);
+// the file data before framing it. Without withFork it is told to skip the
+// resource fork.
+std::optional<Bytes> buildDownloadRequest(const Names &path, bool plainBody,
+                                          bool withFork = false);
 
 struct DownloadReply {
 	std::uint64_t size = 0;
+	std::uint64_t forkSize = 0; // of the resource fork
 	std::uint64_t created = 0;
 	std::uint64_t modified = 0;
 	std::string name;
@@ -111,6 +116,7 @@ struct UploadRequest {
 	std::string macType;
 	std::string macCreator;
 	std::uint64_t size = 0;
+	std::uint64_t forkSize = 0; // of the resource fork
 	std::uint64_t created = 0;  // KDX time
 	std::uint64_t modified = 0; // KDX time
 };

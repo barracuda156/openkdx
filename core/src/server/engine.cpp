@@ -49,7 +49,6 @@ constexpr std::size_t kSendAhead = 256 * 1024; // of a download, queued at most
 constexpr std::size_t kQueueMax = 4u << 20;    // a login that lets this pile up is too slow
 constexpr std::size_t kNameMax = 255;
 constexpr std::size_t kIconMax = 2 + 3 * 256 + 1024;
-constexpr std::uint64_t kFrameMax = 0xffffffffULL;
 
 constexpr auto kHandshakeTime = std::chrono::seconds(30);
 constexpr auto kStallTime = std::chrono::seconds(120);
@@ -117,7 +116,7 @@ Bytes buildServerInfo(const MasterKey &transferKey, std::uint32_t userId, const 
 	};
 	Writer w(0x4c);
 	w.setRaw(0x00, transferKey.data(), transferKey.size());
-	w.setU64(0x20, userId);
+	w.setU32(0x24, userId); // the word before it would be a port for transfers
 	w.setU16(0x28, kVersionWord);
 	w.setU32(0x44, 2);
 	for (std::size_t i = 0; i < 3; i++) {
@@ -355,6 +354,9 @@ private:
 	bool uploading_ = false;
 	std::uint64_t expected_ = 0;
 	std::uint64_t received_ = 0;
+	std::uint64_t forkSize_ = 0;
+	bool dataSeen_ = false;
+	bool inFork_ = false;
 	std::uint32_t uploadRef_ = 0;
 	std::int64_t modified_ = 0;
 	Budget budget_{kTransferBurst, kTransferRate};
@@ -851,7 +853,8 @@ bool TransferRole::frameHeader(const FrameHeader &header)
 			conn_.drop("frame " + std::to_string(header.type) + " in the middle of an upload");
 			return false;
 		}
-		if (header.length > expected_ - received_) {
+		inFork_ = received_ == expected_ && dataSeen_ && forkSize_ != 0;
+		if (header.length > (inFork_ ? forkSize_ : expected_ - received_)) {
 			conn_.drop("more data than the upload declared");
 			return false;
 		}
@@ -887,13 +890,24 @@ bool TransferRole::frameBody(const std::uint8_t *data, std::size_t size, bool la
 	}
 	if (step_ != Step::Receiving)
 		return false;
+	// A resource fork has no place here. Its frame ends the upload, as an
+	// empty one does.
+	if (inFork_) {
+		if (last)
+			endUpload();
+		return conn_.live();
+	}
 	if (header_.length == 0) {
-		endUpload();
+		if (received_ == expected_ && forkSize_ != 0)
+			dataSeen_ = true;
+		else
+			endUpload();
 		return conn_.live();
 	}
 	if (!writeFile(data, size))
 		return false;
 	received_ += size;
+	dataSeen_ = true;
 	return true;
 }
 
@@ -921,18 +935,26 @@ void TransferRole::startDownload(const Request &r)
 		refuse(code, std::string());
 		return;
 	}
-	if (file.size > kFrameMax) {
+	if (file.size > kFrameLengthMax) {
 		::close(file.fd);
 		refuse(err::kDenied, "a file too large for one frame");
 		return;
 	}
+	const std::uint64_t offset =
+	    std::min(request->offset - request->offset % proto::kResumeUnit, file.size);
+	if (::lseek(file.fd, static_cast<off_t>(offset), SEEK_SET) == -1) {
+		::close(file.fd);
+		refuse(err::kDenied, std::string());
+		return;
+	}
 	what_ = logSafe(user->login()) + " (id " + std::to_string(owner_) + ") downloads " +
 	        logSafe(file.name);
-	engine_.log(what_ + ", " + std::to_string(file.size) + " bytes");
+	engine_.log(what_ + ", " + std::to_string(file.size) + " bytes" +
+	            (offset ? " from " + std::to_string(offset) : ""));
 	conn_.link().reply(r.ref, op::kDownloadReply, files::buildDownloadReply(file));
-	conn_.link().beginReply(r.ref, op::kDownloadData, file.size);
+	conn_.link().beginReply(r.ref, op::kDownloadData, file.size - offset);
 	file_ = file.fd;
-	left_ = file.size;
+	left_ = file.size - offset;
 	plain_ = request->plainBody;
 	step_ = Step::Sending;
 	pump();
@@ -980,7 +1002,7 @@ void TransferRole::startUpload(const Request &r)
 		refuse(err::kInvalid, "an upload request that cannot be read");
 		return;
 	}
-	if (request->size > kFrameMax) {
+	if (request->size > kFrameLengthMax) {
 		refuse(err::kDenied, "a file too large for one frame");
 		return;
 	}
@@ -1005,6 +1027,8 @@ void TransferRole::startUpload(const Request &r)
 	            std::to_string(upload_.held) + " held");
 	expected_ = request->size - upload_.held;
 	received_ = 0;
+	forkSize_ = request->forkSize;
+	dataSeen_ = false;
 	uploadRef_ = r.ref;
 	modified_ = request->modified ? kdxToUnixSeconds(request->modified) : 0;
 	step_ = Step::Receiving;
@@ -1044,7 +1068,7 @@ void TransferRole::endUpload()
 		return;
 	}
 	engine_.log(what_ + ": done");
-	conn_.link().reply(uploadRef_, op::kUploadDone, Bytes());
+	conn_.link().push(op::kUploadDone, Bytes());
 	step_ = Step::Request;
 }
 

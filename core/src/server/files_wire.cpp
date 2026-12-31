@@ -87,6 +87,7 @@ std::optional<DownloadRequest> parseDownloadRequest(View payload)
 	if (!payload.has(0, kDownloadHead))
 		return std::nullopt;
 	DownloadRequest r;
+	r.offset = loadBe64(payload.data());
 	r.plainBody = (payload.data()[kDownloadFlagOff] & kDownloadFlagPlainBody) != 0;
 	const std::optional<View> rest = payload.tail(kDownloadHead);
 	if (!rest || !wholeBlock(*rest, r.path))
@@ -116,6 +117,7 @@ std::optional<proto::UploadRequest> parseUploadRequest(View payload)
 	const std::uint8_t *p = payload.data();
 	proto::UploadRequest r;
 	r.size = loadBe64(p);
+	r.forkSize = loadBe64(p + 0x08);
 	r.created = loadBe64(p + 0x18);
 	r.modified = loadBe64(p + 0x20);
 	const std::size_t pathLen = loadBe16(p + 0x46);
