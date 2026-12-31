@@ -17,8 +17,9 @@ void scrambleHeader(const FrameHeader &h, std::uint8_t out[kFrameHeaderLen])
 {
 	const std::uint32_t p0 = h.ref;
 	const std::uint32_t p1 = h.type;
-	const std::uint32_t p2 = static_cast<std::uint32_t>(h.counter) << 16 | h.word0a;
-	const std::uint32_t p3 = h.length;
+	const std::uint32_t p2 = static_cast<std::uint32_t>(h.counter) << 16 |
+	                         static_cast<std::uint32_t>(h.length >> 32 & 0xffff);
+	const std::uint32_t p3 = static_cast<std::uint32_t>(h.length);
 	storeBe32(out, ror(p1, 19) ^ kMask[0]);
 	storeBe32(out + 4, rol(p2, 26) ^ kMask[1]);
 	storeBe32(out + 8, rol(p0, 7) ^ kMask[2]);
@@ -34,8 +35,7 @@ FrameHeader unscrambleHeader(const std::uint8_t in[kFrameHeaderLen])
 	h.ref = ror(w2 ^ kMask[2], 7);
 	h.type = rol(w0 ^ kMask[0], 19);
 	h.counter = static_cast<std::uint16_t>(p2 >> 16);
-	h.word0a = static_cast<std::uint16_t>(p2);
-	h.length = rol(w3 ^ kMask[3], 3);
+	h.length = static_cast<std::uint64_t>(p2 & 0xffff) << 32 | rol(w3 ^ kMask[3], 3);
 	return h;
 }
 
@@ -58,7 +58,7 @@ void encodeFrameHeader(const Cipher &cipher, const FrameHeader &header,
 Bytes encodeFrame(const Cipher &cipher, FrameHeader header, const std::uint8_t *payload,
                   std::size_t size)
 {
-	header.length = static_cast<std::uint32_t>(size);
+	header.length = size;
 	const std::size_t padded = static_cast<std::size_t>(round16(size));
 	Bytes out(kFrameHeaderLen + padded);
 	scrambleHeader(header, out.data());

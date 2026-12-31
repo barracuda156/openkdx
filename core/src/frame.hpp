@@ -10,12 +10,14 @@ constexpr std::size_t kFrameHeaderLen = 16;
 // The counter a reply carries; a frame the sender started itself carries 0.
 constexpr std::uint16_t kReplyCounter = 1;
 
+// The most a header can declare.
+constexpr std::uint64_t kFrameLengthMax = 0xffffffffffffULL;
+
 struct FrameHeader {
 	std::uint32_t ref = 0; // a reply repeats its request's
 	std::uint32_t type = 0;
 	std::uint16_t counter = 0;
-	std::uint16_t word0a = 0; // unknown, zero in everything seen
-	std::uint32_t length = 0; // payload bytes, before padding
+	std::uint64_t length = 0; // payload bytes, before padding; 48 bits on the wire
 };
 
 inline std::uint64_t round16(std::uint64_t n) { return (n + 15) & ~static_cast<std::uint64_t>(15); }

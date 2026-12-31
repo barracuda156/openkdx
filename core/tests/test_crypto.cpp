@@ -318,8 +318,8 @@ static void protoVectors()
 		h.ref = loadBe32(plain.data());
 		h.type = loadBe32(plain.data() + 4);
 		h.counter = loadBe16(plain.data() + 8);
-		h.word0a = loadBe16(plain.data() + 10);
-		h.length = loadBe32(plain.data() + 12);
+		h.length = static_cast<std::uint64_t>(loadBe16(plain.data() + 10)) << 32 |
+		           loadBe32(plain.data() + 12);
 		std::uint8_t out[16];
 		scrambleHeader(h, out);
 		expectHex("header", r.line, "scramble", r.f.at(2), hexOf(out, 16));
@@ -327,7 +327,6 @@ static void protoVectors()
 		expectNum("header", r.line, "unscramble ref", h.ref, u.ref);
 		expectNum("header", r.line, "unscramble type", h.type, u.type);
 		expectNum("header", r.line, "unscramble counter", h.counter, u.counter);
-		expectNum("header", r.line, "unscramble word0a", h.word0a, u.word0a);
 		expectNum("header", r.line, "unscramble length", h.length, u.length);
 		header.end();
 	}
@@ -495,8 +494,7 @@ static void decoderBehaviour()
 			const auto &f = rec.frames[i];
 			if (f.header.ref != 1000 + i || f.header.type != 200 + i ||
 			    f.header.counter != (i & 1) || f.header.length != payloads[i].size() ||
-			    f.header.word0a != 0 || f.payload != payloads[i] || f.lasts != 1 ||
-			    !f.lastWasFinal) {
+			    f.payload != payloads[i] || f.lasts != 1 || !f.lastWasFinal) {
 				std::fprintf(stderr, "%s: frame %zu (payload %zu bytes) differs\n", mode, i,
 				             payloads[i].size());
 				std::exit(1);
@@ -607,7 +605,7 @@ static void bodyEncoder()
 		h.counter = 1;
 		const Bytes whole = encodeFrame(cipher, h, payload.data(), payload.size());
 
-		h.length = static_cast<std::uint32_t>(len);
+		h.length = len;
 		Bytes got(kFrameHeaderLen);
 		encodeFrameHeader(cipher, h, got.data());
 		FrameBodyEncoder enc(cipher, h.ref, len);
@@ -623,6 +621,22 @@ static void bodyEncoder()
 		CHECK(enc.done());
 		if (got != whole) {
 			std::fprintf(stderr, "FrameBodyEncoder length %zu differs from encodeFrame\n", len);
+			std::exit(1);
+		}
+	}
+	// The length has 48 bits. As the original server announces a file of
+	// 4 GiB and 5000 bytes.
+	for (std::uint64_t length : {0x100001388ULL, 0xffffffffULL, 0x100000000ULL, 0xffffffffffffULL}) {
+		FrameHeader h;
+		h.ref = 0x01020304;
+		h.type = 414;
+		h.counter = 1;
+		h.length = length;
+		std::uint8_t block[kFrameHeaderLen];
+		scrambleHeader(h, block);
+		const FrameHeader u = unscrambleHeader(block);
+		if (u.length != length || u.counter != 1 || u.type != 414 || u.ref != h.ref) {
+			std::fprintf(stderr, "a frame length above 32 bits does not survive\n");
 			std::exit(1);
 		}
 	}

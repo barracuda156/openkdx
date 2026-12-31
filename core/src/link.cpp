@@ -153,7 +153,7 @@ std::uint32_t Link::beginFrame(std::uint32_t type, std::uint64_t length)
 	FrameHeader header;
 	header.ref = ++seq_;
 	header.type = type;
-	header.length = static_cast<std::uint32_t>(length);
+	header.length = length;
 	std::uint8_t block[kFrameHeaderLen];
 	encodeFrameHeader(cipher_, header, block);
 	out_.insert(out_.end(), block, block + sizeof block);

@@ -180,7 +180,7 @@ void PeerLink::beginReply(std::uint32_t ref, std::uint32_t type, std::uint64_t l
 	header.ref = ref;
 	header.type = type;
 	header.counter = kReplyCounter;
-	header.length = static_cast<std::uint32_t>(length);
+	header.length = length;
 	std::uint8_t block[kFrameHeaderLen];
 	encodeFrameHeader(*cipher_, header, block);
 	out_.insert(out_.end(), block, block + sizeof block);
