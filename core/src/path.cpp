@@ -1,5 +1,7 @@
 #include <kdx/client.hpp>
 
+#include "bytes.hpp"
+
 namespace kdx {
 
 Path parsePath(const std::string &text)
@@ -74,9 +76,14 @@ std::string formatAddress(const ConnectOptions &options)
 	return (v6 ? "[" + options.host + "]" : options.host) + ":" + std::to_string(options.port);
 }
 
+std::string displayName(const std::string &remoteName)
+{
+	return wireText(reinterpret_cast<const std::uint8_t *>(remoteName.data()), remoteName.size());
+}
+
 std::string localFileName(const std::string &remoteName)
 {
-	std::string name = remoteName;
+	std::string name = displayName(remoteName);
 	for (char &c : name) {
 		const unsigned char u = static_cast<unsigned char>(c);
 		if (u < 0x20 || u == 0x7f || c == '/' || c == '\\')

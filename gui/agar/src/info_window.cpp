@@ -121,8 +121,8 @@ void InfoWindow::apply(const kdx::FileInfo &info)
 	const std::string itemName =
 	    info.entry.name.empty() && !info.path.empty() ? info.path.back() : info.entry.name;
 	if (!info.error.empty()) {
-		app.showMessage("Could not get the information on \"" + itemName + "\".\n\n" +
-		                asSentence(info.error));
+		app.showMessage("Could not get the information on \"" + kdx::displayName(itemName) +
+		                "\".\n\n" + asSentence(info.error));
 		return;
 	}
 	shown_ = info;
@@ -150,7 +150,7 @@ void InfoWindow::save()
 		return;
 	}
 	const std::string newName = markedName(shown_.entry, typed);
-	if (!shown_.path.empty() && newName != shown_.entry.name)
+	if (!shown_.path.empty() && newName != kdx::displayName(shown_.entry.name))
 		app.files.client.rename(shown_.path, newName);
 	AG_WindowHide(window);
 }

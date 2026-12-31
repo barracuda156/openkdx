@@ -7,6 +7,8 @@
 #include "files.hpp"
 #include "messages.hpp"
 
+#include <kdx/client.hpp>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -43,7 +45,7 @@ Transfer::Transfer(const Request &request, EventQueue &events)
 			finish(TransferState::Failed, "no file was named");
 			return;
 		}
-		name_ = request_.remote.back();
+		name_ = displayName(request_.remote.back());
 		partFile_ = request_.localFile + ".part";
 		emit(TransferState::Active);
 		return;

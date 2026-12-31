@@ -490,7 +490,7 @@ void fileLists()
 	list = parseFileList(two);
 	CHECK(list.clean && list.items.size() == 2);
 	CHECK(sameItem(list.items[0], tagged) && !list.items[0].isFolder());
-	CHECK(list.items[1].name == "\xc3\xa9t\xc3\xa9" && list.items[1].isFolder());
+	CHECK(list.items[1].name == "\xe9t\xe9" && list.items[1].isFolder());
 
 	FileItem folder = item(4096, 2, 0xffff, 0, 3, "Plain Folder");
 	folder.typeTag = "folder";

@@ -89,10 +89,11 @@ bool isInside(const kdx::Path &folder, const kdx::Path &ancestor)
 
 std::string shownFolderName(const std::string &name)
 {
+	const std::string shown = kdx::displayName(name);
 	for (const char *mark : {kUploadMark, kDropBoxMark})
-		if (endsWith(name, mark))
-			return name.substr(0, name.size() - std::strlen(mark));
-	return name;
+		if (endsWith(shown, mark))
+			return shown.substr(0, shown.size() - std::strlen(mark));
+	return shown;
 }
 
 FileIcon iconOf(const kdx::DirEntry &entry)
@@ -108,7 +109,7 @@ FileIcon iconOf(const kdx::DirEntry &entry)
 
 std::string shownName(const kdx::DirEntry &entry)
 {
-	return entry.isDir ? shownFolderName(entry.name) : entry.name;
+	return entry.isDir ? shownFolderName(entry.name) : kdx::displayName(entry.name);
 }
 
 std::string markedName(const kdx::DirEntry &entry, const std::string &name)
@@ -387,7 +388,7 @@ void FileBrowser::rename(const kdx::Path &folder, const kdx::DirEntry &entry)
 			return false;
 		}
 		const std::string name = markedName(entry, typed);
-		if (name != entry.name) {
+		if (name != kdx::displayName(entry.name)) {
 			kdx::Path item = folder;
 			item.push_back(entry.name);
 			client.rename(item, name);

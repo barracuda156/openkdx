@@ -54,7 +54,7 @@ struct FileItem {
 	std::uint32_t folderWord = 0;
 	std::uint16_t id = 0;
 	std::uint8_t subtype = 0;
-	std::string name;
+	std::string name; // the server's bytes, which need not be UTF-8
 	std::string typeTag;
 	std::string extra;
 

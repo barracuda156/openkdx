@@ -83,7 +83,7 @@ std::optional<std::pair<FileItem, std::size_t>> parseFileRecord(View payload, st
 	item.id = loadBe16(p + 0x30);
 	item.subtype = p[0x34];
 	const std::uint8_t *s = p + kRecordHead;
-	item.name = wireText(s, nameLen);
+	item.name.assign(reinterpret_cast<const char *>(s), nameLen);
 	s += nameLen;
 	item.typeTag = wireText(s, tagLen);
 	s += tagLen;

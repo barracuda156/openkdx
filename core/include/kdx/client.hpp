@@ -84,6 +84,10 @@ std::string formatAddress(const ConnectOptions &options);
 Path parsePath(const std::string &text);
 std::string formatPath(const Path &path);
 
+// A file or folder name from a server as UTF-8, for display. Names in listings
+// and paths are the server's own bytes, and only those name the item to it.
+std::string displayName(const std::string &remoteName);
+
 // A name from a server made safe as the name of a local file: no folder
 // separators, not "." or "..", never empty.
 std::string localFileName(const std::string &remoteName);

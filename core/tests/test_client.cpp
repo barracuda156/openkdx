@@ -872,6 +872,19 @@ void testDownloads()
 		CHECK(readFile(local("big2")) == pattern(kBig, 102));
 	}
 
+	section("a name that is not UTF-8");
+	{
+		const std::string raw = "caf\x8e.txt", shown = "caf\xc2\x8e.txt";
+		server.addFile({"dl", raw}, pattern(50, 9), kT0);
+		p->listDir({"dl"});
+		CHECK(hasEntry(listingOf(p, {"dl"}), raw, false));
+		CHECK(displayName(raw) == shown && localFileName(raw) == shown);
+		CHECK(displayName(kUnicode) == kUnicode);
+		CHECK(outcome(p, p->download({"dl", raw}, local("raw")), shown).state ==
+		      TransferState::Done);
+		CHECK(readFile(local("raw")) == pattern(50, 9));
+	}
+
 	section("download before the server info");
 	{
 		server.setServerInfoDelay(milliseconds(300));
