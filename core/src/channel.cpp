@@ -13,6 +13,7 @@ namespace kdx {
 namespace {
 
 constexpr std::size_t kReadChunk = 64 * 1024;
+constexpr auto kAddressTimeout = std::chrono::seconds(8);
 
 #ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
@@ -159,6 +160,7 @@ void Channel::tryConnect()
 		}
 		if (errno == EINPROGRESS) {
 			status_ = Status::Connecting;
+			lastActivity_ = Clock::now();
 			return;
 		}
 		err = errno;
@@ -195,6 +197,13 @@ void Channel::finishConnect()
 	if (getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &len) == -1)
 		err = errno;
 	if (err == 0) {
+		// The wake-up may have been for the previous attempt, whose socket
+		// had the same number.
+		sockaddr_storage peer;
+		socklen_t peerLen = sizeof peer;
+		if (getpeername(fd_, reinterpret_cast<sockaddr *>(&peer), &peerLen) == -1 &&
+		    errno == ENOTCONN)
+			return;
 		status_ = Status::Handshake;
 		lastActivity_ = Clock::now();
 		return;
@@ -207,6 +216,17 @@ void Channel::finishConnect()
 	} else {
 		fail(std::string("cannot connect: ") + std::strerror(err));
 	}
+}
+
+void Channel::onTick(Clock::time_point now)
+{
+	if (status_ != Status::Connecting || index_ + 1 >= addresses_.size() ||
+	    now - lastActivity_ <= kAddressTimeout)
+		return;
+	close(fd_);
+	fd_ = -1;
+	index_++;
+	tryConnect();
 }
 
 void Channel::onWritable()

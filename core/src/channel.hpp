@@ -64,6 +64,8 @@ public:
 
 	void onReadable(FrameSink &sink);
 	void onWritable();
+	// Gives up on an address that does not answer while there is another.
+	void onTick(Clock::time_point now);
 	void fail(std::string why);
 
 private:

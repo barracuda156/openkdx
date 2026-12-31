@@ -372,6 +372,7 @@ private:
 	{
 		const Clock::time_point now = Clock::now();
 		if (control_) {
+			control_->onTick(now);
 			const auto quiet = now - control_->lastActivity();
 			if (control_->status() != Channel::Status::Open && quiet > kLoginTimeout)
 				drop("the server did not answer");
